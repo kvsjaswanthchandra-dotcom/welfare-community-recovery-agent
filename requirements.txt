@@ -1,0 +1,4 @@
+# Versions match the ones already installed and tested in this project's venv.
+streamlit==1.67.0
+pydantic==2.13.5
+pytest==9.1.1

@@ -1,0 +1,80 @@
+{
+  "FLD_MOBILE_INVALID": {
+    "title": "Mobile number is not valid",
+    "priority": "P3",
+    "owner": "APPLICANT",
+    "next_action": "Ask the applicant for a valid 10-digit mobile number."
+  },
+  "FLD_INCOME_INVALID": {
+    "title": "Household income is not a valid amount",
+    "priority": "P2",
+    "owner": "APPLICANT",
+    "next_action": "Ask the applicant to correct the household income."
+  },
+  "FLD_DOB_INVALID": {
+    "title": "Date of birth is not before the application date",
+    "priority": "P2",
+    "owner": "APPLICANT",
+    "next_action": "Ask the applicant to correct the date of birth."
+  },
+  "FLD_BANK_DETAILS_MISSING": {
+    "title": "Bank details needed at this stage are missing",
+    "priority": "P2",
+    "owner": "APPLICANT",
+    "next_action": "Ask the applicant to provide the missing bank detail."
+  },
+  "DOC_MISSING": {
+    "title": "A required document is not recorded",
+    "priority": "P2",
+    "owner": "APPLICANT",
+    "next_action": "Ask the applicant to provide the document."
+  },
+  "DOC_WRONG_TYPE": {
+    "title": "The wrong type of document was provided",
+    "priority": "P2",
+    "owner": "APPLICANT",
+    "next_action": "Ask the applicant to provide the correct document."
+  },
+  "DOC_EXPIRED": {
+    "title": "A document is older than its allowed validity",
+    "priority": "P2",
+    "owner": "APPLICANT",
+    "next_action": "Ask the applicant to provide a current document."
+  },
+  "DOC_NAME_MISMATCH": {
+    "title": "The name on a document differs from the application",
+    "priority": "P2",
+    "owner": "CASE_WORKER",
+    "next_action": "Compare the names and request a correction if needed."
+  },
+  "DUP_POSSIBLE": {
+    "title": "This may be a duplicate application",
+    "priority": "P2",
+    "owner": "CASE_WORKER",
+    "next_action": "Compare the two applications. Do not close either automatically."
+  },
+  "WF_STAGE_UNKNOWN": {
+    "title": "The recorded stage is not in the scheme rules",
+    "priority": "P1",
+    "owner": "CASE_WORKER",
+    "next_action": "Check the stage history and correct the recorded stage."
+  },
+  "WF_TIMESTAMP_CONFLICT": {
+    "title": "The recorded dates are in an impossible order",
+    "priority": "P1",
+    "owner": "CASE_WORKER",
+    "next_action": "Check the stage history and correct the dates."
+  },
+  "WF_STAGE_OVERDUE": {
+    "title": "The application has passed the demo limit for this stage",
+    "priority": "P2",
+    "owner": "FROM_RECORD",
+    "next_action": "Follow up with the recorded owner. If none is recorded, investigate."
+  },
+  "WF_STALL_UNEXPLAINED": {
+    "title": "The application is delayed and no reason is recorded",
+    "priority": "P1",
+    "owner": "UNKNOWN",
+    "next_action": "Investigate the delay. Do not assume a reason."
+  }
+}

@@ -1,0 +1,121 @@
+erDiagram
+    direction LR
+    APPLICANT ||--o{ APPLICATION : submits
+    APPLICANT |o--o| USER : "logs in as"
+    APPLICATION ||--o{ DOCUMENT : has
+    APPLICATION ||--|{ STAGE_EVENT : "moves through"
+    APPLICATION ||--o{ ISSUE : "may have"
+    DOCUMENT |o--o{ ISSUE : "may cause"
+    STAGE_EVENT |o--o{ ISSUE : "may cause"
+    ISSUE ||--o{ RECOVERY_ACTION : "is handled by"
+    APPLICATION ||--o{ LLM_CALL : "is explained by"
+    RECOVERY_ACTION |o--o{ LLM_CALL : "is drafted by"
+    USER |o--o{ STAGE_EVENT : records
+    USER |o--o{ RECOVERY_ACTION : "is assigned"
+    USER |o--o{ RECOVERY_ACTION : reviews
+    USER ||--o{ LLM_CALL : requests
+    USER |o--o{ AUDIT_LOG : performs
+    APPLICATION |o--o{ AUDIT_LOG : "is tracked in"
+
+    APPLICANT {
+        text applicant_id PK
+        text name
+        date date_of_birth
+        text mobile
+        text district
+        text locality "optional"
+    }
+    USER {
+        integer user_id PK
+        text applicant_id FK, UK "optional"
+        text display_name
+        text role
+    }
+    APPLICATION {
+        text application_id PK
+        text applicant_id FK
+        text scheme_id
+        text livelihood_sector
+        real annual_household_income
+        date application_date
+        text application_status
+        text bank_reference "optional"
+        text ifsc_reference "optional"
+        text bank_account_status "optional"
+    }
+    DOCUMENT {
+        integer document_id PK
+        text application_id FK
+        text required_type
+        text actual_type
+        text name_on_document
+        date issue_date "optional"
+        text status
+        datetime recorded_at
+    }
+    STAGE_EVENT {
+        integer event_id PK
+        text application_id FK
+        integer recorded_by_user_id FK "optional"
+        text event_type
+        text stage
+        text owner "optional"
+        text reason_code "optional"
+        datetime occurred_at
+    }
+    ISSUE {
+        integer issue_id PK
+        text application_id FK
+        integer document_id FK "optional"
+        integer event_id FK "optional"
+        text issue_code
+        text field "optional"
+        text evidence
+        text priority
+        text owner
+        text status
+        datetime detected_at
+        datetime resolved_at "optional"
+    }
+    RECOVERY_ACTION {
+        integer action_id PK
+        integer issue_id FK
+        integer assigned_to_user_id FK "optional"
+        integer reviewed_by_user_id FK "optional"
+        text action_type
+        text description
+        text approval_status
+        text approved_message "optional"
+        datetime created_at
+        datetime reviewed_at "optional"
+        datetime completed_at "optional"
+    }
+    LLM_CALL {
+        integer llm_call_id PK
+        text application_id FK
+        integer action_id FK "optional"
+        integer requested_by_user_id FK
+        text purpose
+        text model_name
+        text context_json
+        text response_text "optional"
+        text validation_status
+        datetime created_at
+    }
+    AUDIT_LOG {
+        integer audit_id PK
+        integer user_id FK "optional"
+        text application_id FK "optional"
+        text event_type
+        text details
+        datetime created_at
+    }
+
+    classDef people fill:#EAF2FD,stroke:#6F9CDB,color:#111827
+    classDef case fill:#EAF7EE,stroke:#5FAF78,color:#111827
+    classDef ai fill:#FDEEEE,stroke:#D46A6A,color:#111827
+    classDef log fill:#F2EDFB,stroke:#9B7FD1,color:#111827
+    class APPLICANT,USER people
+    class APPLICATION,DOCUMENT,STAGE_EVENT,ISSUE,RECOVERY_ACTION case
+    class LLM_CALL ai
+    class AUDIT_LOG log

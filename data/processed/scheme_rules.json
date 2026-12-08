@@ -1,0 +1,19 @@
+{
+  "scheme_id": "AP-CLSS",
+  "notice": "Fictional scheme for a student prototype. All values are demo values, not official policy. max_days null means no limit has been chosen yet.",
+  "stages": {
+    "SUBMITTED": { "max_days": null, "bank_details_required": false },
+    "DOC_VERIFICATION": { "max_days": null, "bank_details_required": false },
+    "DEPT_SCRUTINY": { "max_days": null, "bank_details_required": false },
+    "SANCTIONED": { "max_days": null, "bank_details_required": false },
+    "BANK_PROCESSING": { "max_days": 8, "bank_details_required": true },
+    "SUBSIDY_RELEASE": { "max_days": null, "bank_details_required": true },
+    "COMPLETED": { "max_days": null, "bank_details_required": false },
+    "REJECTED": { "max_days": null, "bank_details_required": false }
+  },
+  "required_documents": {
+    "INCOME_CERTIFICATE": { "valid_for_days": 180 },
+    "IDENTITY_PROOF": { "valid_for_days": null },
+    "BANK_PASSBOOK": { "valid_for_days": null }
+  }
+}
