@@ -2,7 +2,8 @@
 
 Welfare and Community Support Recovery Agent (TechBharat AI CoE Cohort 2, Problem C2-14)
 
-**Status: the tables are created by `src/database.py`. There is no data in them yet.**
+**Status: the tables are created by `src/database.py`. `src/seed.py` fills them with
+synthetic data (see [SYNTHETIC_DATASET.md](SYNTHETIC_DATASET.md)).**
 
 ## 1. Introduction
 
@@ -345,7 +346,8 @@ approving it can be different.
 2. **Current stage is not stored on APPLICATION.** It is read from the latest
    STAGE_ENTERED event. Storing it twice could give two different answers.
 3. **Unknown stays unknown.** An empty `owner` or `reason_code` means nothing was
-   recorded. The rules then create an issue with owner UNKNOWN and an INVESTIGATE action.
+   recorded. An overdue stage with no reason gets a second issue (unknown reason, owner
+   UNKNOWN) and one INVESTIGATE action for the delay.
 4. **AI text is kept apart.** It stays in LLM_CALL. Only wording a person has approved
    goes into `approved_message`.
 5. **Rules stay in JSON.** `scheme_id`, `stage`, `issue_code` and `reason_code` refer to
@@ -370,7 +372,7 @@ Ravi is synthetic.
 | Step | What happens | Where it is saved |
 |---|---|---|
 | 1 | Ravi applies | APPLICANT, APPLICATION, DOCUMENT, first STAGE_EVENT |
-| 2 | His case moves to the bank on 25 November | STAGE_EVENT, owner BANK |
+| 2 | His case moves to the bank on 25 November, and a reason for waiting is recorded | STAGE_EVENT, owner BANK, with reason |
 | 3 | On 4 December it has been there 9 days, over the 8-day demo limit | ISSUE, code WF_STAGE_OVERDUE, owner BANK |
 | 4 | The rules suggest a follow-up | RECOVERY_ACTION, PENDING |
 | 5 | The AI drafts a letter and the output check passes | LLM_CALL, PASSED |
@@ -379,8 +381,8 @@ Ravi is synthetic.
 
 Important steps, such as the approval in step 6, also add a row to AUDIT_LOG.
 
-If no owner or reason had been recorded at step 2, the system would also report the
-delay as unexplained and suggest an investigation.
+If no reason had been recorded, the system would also report the delay as unexplained
+and suggest one investigation instead of a follow-up.
 
 ## 8. From diagram to SQLite
 
@@ -419,15 +421,16 @@ CREATE TABLE stage_events (
 
 ## 9. Differences from the current code
 
-`src/models.py` and `src/validation.py` have not been changed.
+`src/models.py` and `src/validation.py` have not been changed. `src/issue_service.py`
+now joins the tables and adds the issue details described below.
 
 | Current code | This design | What to do later |
 |---|---|---|
-| `Application` in `src/models.py` holds the person's details | They are in APPLICANT | Join the two tables when reading |
-| `Application` has `current_stage` and `last_stage_update_date` | Both come from STAGE_EVENT | Fill them from the latest STAGE_ENTERED event |
-| `Finding` in `src/validation.py` has code, field and evidence | ISSUE also has an ID, owner, priority, status and dates | The issue service adds these |
+| `Application` in `src/models.py` holds the person's details | They are in APPLICANT | Done in `issue_service.py` |
+| `Application` has `current_stage` and `last_stage_update_date` | Both come from STAGE_EVENT | Done: stage from the latest STAGE_ENTERED event, date from the latest event |
+| `Finding` in `src/validation.py` has code, field and evidence | ISSUE also has an ID, owner, priority, status and dates | Done in `issue_service.py` |
 | No models for the other entities | Seven more entities | Add them as each feature is built |
-| No list of delay reasons | `reason_code` needs one | Add a small JSON list |
+| Delay reasons are listed in `data/config/delay_reasons.json` | `reason_code` refers to it | The code does not yet reject an unlisted reason |
 
 Every field of the current `Application` model can be rebuilt from this design, so
 `validation.py` can keep working as it is.

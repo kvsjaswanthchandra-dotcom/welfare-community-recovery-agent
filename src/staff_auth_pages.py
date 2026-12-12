@@ -1,0 +1,38 @@
+"""Sign-in screen for staff. There is no registration: accounts are seeded for the demo.
+Development-only demo credentials are in docs/DEMO_CREDENTIALS.md."""
+
+import sqlite3
+
+import streamlit as st
+
+from src import auth, demo_login
+from src.ui_components import e, page_header
+
+def token_key(role: str) -> str:
+    return f"staff_token_{role}"
+
+ROLE_LABEL = {"CASE_WORKER": "Case Worker", "SUPERVISOR": "Supervisor"}
+
+
+def render_staff_entry(db: sqlite3.Connection, role: str, leave) -> None:
+    label = ROLE_LABEL[role]
+    st.markdown(f'<div class="brand" style="margin-bottom:.4rem"><span class="brand-mark">WR</span><div>'
+                f'<div class="brand-name" style="color:#142B4A">{e(label)} sign-in</div>'
+                '<div class="brand-sub" style="color:#64748B">Welfare Recovery · staff access</div></div></div>',
+                unsafe_allow_html=True)
+    page_header(f"{label} sign-in", "Staff do not register: demo accounts are prepared in advance. "
+                "Everything here is fictional demo data.")
+    demo_login.render_picker(db, role, f"staff_login_{role}", f"staff_password_{role}")
+    with st.form(f"staff_signin_{role}"):
+        login = st.text_input("Staff email", key=f"staff_login_{role}", autocomplete="username")
+        password = st.text_input("Password", type="password", key=f"staff_password_{role}",
+                                 autocomplete="current-password")
+        if st.form_submit_button("Sign in", type="primary", width="stretch"):
+            try:
+                result = auth.sign_in(db, login, password, role=role)
+            except auth.AuthFailed as problem:
+                st.error(str(problem))
+            else:
+                st.session_state[token_key(role)] = result["token"]
+                st.rerun()
+    st.button("Back to home", key="auth_back", icon=":material/arrow_back:", on_click=leave)

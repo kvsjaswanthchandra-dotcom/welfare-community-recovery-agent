@@ -1,0 +1,6 @@
+{
+  "AWAITING_BANK_CONFIRMATION": "The bank has not yet confirmed the account.",
+  "BANK_ACCOUNT_VERIFICATION_PENDING": "Verification of the bank account is still pending.",
+  "BRANCH_DETAILS_CLARIFICATION": "The bank asked for clarification of the branch details.",
+  "BANK_BATCH_PENDING": "The case is waiting for the next processing batch at the bank."
+}

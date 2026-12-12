@@ -7,11 +7,12 @@ Run "python -m src.database" from the project folder to create data/app.db.
 Dates are saved as text, for example 2026-12-04 or 2026-12-04T10:30:00.
 """
 
+import os
 import sqlite3
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-DATABASE_PATH = PROJECT_ROOT / "data" / "app.db"
+DATABASE_PATH = Path(os.environ.get("WELFARE_DB_PATH") or PROJECT_ROOT / "data" / "app.db")  # override: testing on a copy
 
 # NOT NULL means the value is required. REFERENCES makes a foreign key.
 SCHEMA = """

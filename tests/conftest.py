@@ -1,0 +1,31 @@
+"""Shared fixtures. Test files that define their own fixture of the same name keep it."""
+
+import pytest
+
+from src import auth, database
+from src.seed import seed
+
+
+@pytest.fixture
+def seeded_file(tmp_path, monkeypatch):
+    """A seeded temporary database that the app reads instead of data/app.db."""
+    path = tmp_path / "app.db"
+    connection = database.connect(path)
+    database.create_tables(connection)
+    seed(connection)
+    connection.close()
+    monkeypatch.setattr(database, "DATABASE_PATH", path)
+    return path
+
+
+@pytest.fixture(autouse=True)
+def fast_password_hashing(monkeypatch):
+    """Cheaper scrypt in tests only. Stored hashes record their own cost, so they verify."""
+    monkeypatch.setattr(auth, "SCRYPT_N", 2 ** 10)
+
+
+@pytest.fixture(autouse=True)
+def isolated_uploads(tmp_path, monkeypatch):
+    """Uploaded files in tests go to a temporary folder, never to data/uploads."""
+    from src import upload_service
+    monkeypatch.setattr(upload_service, "UPLOAD_ROOT", tmp_path / "uploads")

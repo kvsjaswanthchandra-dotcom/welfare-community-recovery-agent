@@ -1,0 +1,11 @@
+[
+  {"user_id": 1, "applicant_id": null, "display_name": "Case Worker One", "role": "CASE_WORKER"},
+  {"user_id": 2, "applicant_id": null, "display_name": "Case Worker Two", "role": "CASE_WORKER"},
+  {"user_id": 3, "applicant_id": null, "display_name": "Demo Supervisor", "role": "SUPERVISOR"},
+  {"user_id": 4, "applicant_id": null, "display_name": "Demo Admin", "role": "DEMO_ADMIN"},
+  {"user_id": 101, "applicant_id": "CIT001", "display_name": "Aaravi Demoraju", "role": "CITIZEN"},
+  {"user_id": 116, "applicant_id": "CIT016", "display_name": "Aaravi Samplekar", "role": "CITIZEN"},
+  {"user_id": 131, "applicant_id": "CIT031", "display_name": "Aaravi Testappa", "role": "CITIZEN"},
+  {"user_id": 146, "applicant_id": "CIT046", "display_name": "Aaravi Mockreddy", "role": "CITIZEN"},
+  {"user_id": 161, "applicant_id": "CIT061", "display_name": "Aaravi Fictala", "role": "CITIZEN"}
+]

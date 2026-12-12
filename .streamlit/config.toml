@@ -1,0 +1,23 @@
+# Blue glassmorphism theme. Extra CSS (glass surfaces, gradients) lives in src/theme.py.
+[theme]
+base = "light"
+primaryColor = "#2563EB"
+backgroundColor = "#EAF2FF"
+secondaryBackgroundColor = "#F5F9FF"
+textColor = "#172B4D"
+font = "sans serif"
+chartCategoricalColors = ["#2563EB", "#38BDF8", "#142B4A", "#64748B", "#3B82F6", "#D98E04"]
+chartSequentialColors = ["#EFF6FF", "#DBEAFE", "#BFDBFE", "#93C5FD", "#60A5FA", "#3B82F6", "#2563EB", "#1D4ED8", "#1E40AF", "#142B4A"]
+
+[server]
+headless = true
+# Only this computer can open the dashboard.
+address = "localhost"
+# Uploads are limited to 5 MB (the same limit the upload service enforces).
+maxUploadSize = 5
+
+[client]
+toolbarMode = "minimal"
+
+[browser]
+gatherUsageStats = false

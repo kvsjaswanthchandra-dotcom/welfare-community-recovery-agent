@@ -1,0 +1,306 @@
+"""Citizen accounts, passwords and server-side sessions.
+
+Goes in:   an open connection and what the citizen typed.
+Comes out: a user_id and a session token, or a clear error.
+
+Security notes
+  * Passwords are hashed with scrypt (standard library) and a random salt per password.
+    The plaintext is never stored, logged or returned.
+  * A wrong login and an unknown login give the same message, and take similar time.
+  * Five wrong passwords lock that account for 15 minutes.
+  * A session token is random. Only its SHA-256 hash is stored, so a copy of the
+    database cannot be used to sign in. Tokens expire, and sign-out revokes them.
+  * Pages never trust a user_id from the screen. They get it from session_user_id().
+Session times use the real clock. Business records elsewhere use the demo date.
+Limitation: Streamlit keeps the token in the browser session only, so refreshing the
+page signs the citizen out. Persisting a session across refreshes is future work.
+"""
+
+import hashlib
+import hmac
+import re
+import secrets
+import sqlite3
+from datetime import datetime, timedelta
+
+from src.citizen_service import AccessDenied
+from src.validation import MOBILE_PATTERN
+
+SCRYPT_N, SCRYPT_R, SCRYPT_P = 2 ** 14, 8, 1
+MAX_FAILED, LOCK_MINUTES, SESSION_HOURS = 5, 15, 8
+EMAIL_PATTERN = re.compile(r"[a-z0-9._%+\-]+@[a-z0-9\-]+(\.[a-z0-9\-]+)+")
+NAME_PATTERN = re.compile(r"[A-Za-z][A-Za-z .'\-]{1,79}")
+
+# Development-only password for the five seeded demo citizens (documented in the README).
+# It is stored only as a hash and is never shown in the app.
+DEMO_PASSWORD = "DemoCitizen#2026"
+GENERIC_FAILURE = "The mobile number or email, or the password, is not correct."
+
+
+class InvalidRegistration(ValueError):
+    def __init__(self, errors: list[str]):
+        super().__init__("; ".join(errors))
+        self.errors = errors
+
+
+class AuthFailed(Exception):
+    """Wrong credentials, or the account is temporarily locked."""
+
+
+def _now() -> datetime:
+    return datetime.now().replace(microsecond=0)
+
+
+def _stamp(moment: datetime) -> str:
+    return moment.isoformat(timespec="seconds")
+
+
+# --- passwords ----------------------------------------------------------------------
+
+
+def hash_password(password: str) -> str:
+    salt = secrets.token_bytes(16)
+    digest = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=SCRYPT_N, r=SCRYPT_R,
+                            p=SCRYPT_P, dklen=32)
+    return f"scrypt${SCRYPT_N}${SCRYPT_R}${SCRYPT_P}${salt.hex()}${digest.hex()}"
+
+
+def verify_password(password: str, stored: str) -> bool:
+    try:
+        kind, n, r, p, salt, expected = stored.split("$")
+        if kind != "scrypt":
+            return False
+        digest = hashlib.scrypt(password.encode("utf-8"), salt=bytes.fromhex(salt), n=int(n),
+                                r=int(r), p=int(p), dklen=len(expected) // 2)
+        return hmac.compare_digest(digest.hex(), expected)
+    except (ValueError, TypeError):
+        return False
+
+
+_DUMMY_HASH = None
+
+
+def _dummy_hash() -> str:
+    """Checked when the login is unknown, so timing does not reveal which logins exist."""
+    global _DUMMY_HASH
+    if _DUMMY_HASH is None:
+        _DUMMY_HASH = hash_password(secrets.token_hex(8))
+    return _DUMMY_HASH
+
+
+# --- validation ---------------------------------------------------------------------
+
+
+def normalise_login(value: str) -> tuple[str, str] | None:
+    """(login_id, 'EMAIL' | 'MOBILE') for a valid email or 10-digit mobile, else None."""
+    text = (value or "").strip().lower().replace(" ", "")
+    if MOBILE_PATTERN.fullmatch(text):
+        return text, "MOBILE"
+    if len(text) <= 120 and EMAIL_PATTERN.fullmatch(text):
+        return text, "EMAIL"
+    return None
+
+
+def validate_registration(name: str, login: str, password: str, confirm: str) -> list[str]:
+    errors = []
+    if not NAME_PATTERN.fullmatch((name or "").strip()):
+        errors.append("Enter your full name (letters, spaces, . ' - only, 2 to 80 characters).")
+    if normalise_login(login) is None:
+        errors.append("Enter a valid email address or a 10-digit mobile number.")
+    if len(password or "") < 8 or len(password) > 128:
+        errors.append("The password must be 8 to 128 characters.")
+    elif not (re.search(r"[A-Za-z]", password) and re.search(r"[0-9]", password)):
+        errors.append("The password must contain at least one letter and one number.")
+    if password != confirm:
+        errors.append("The two passwords do not match.")
+    return errors
+
+
+# --- accounts -----------------------------------------------------------------------
+
+
+def _next_citizen_id(db: sqlite3.Connection) -> str:
+    highest = 0
+    for table, column in (("applicants", "applicant_id"), ("user_credentials", "citizen_id")):
+        for (value,) in db.execute(f"SELECT {column} FROM {table} WHERE {column} GLOB 'CIT[0-9]*'"):
+            highest = max(highest, int(value[3:]))
+    return f"CIT{highest + 1:03d}"
+
+
+def register_citizen(db: sqlite3.Connection, name: str, login: str, password: str,
+                     confirm: str) -> dict:
+    """Create the account. Returns {"user_id", "citizen_id"}. Raises InvalidRegistration."""
+    errors = validate_registration(name, login, password, confirm)
+    if errors:
+        raise InvalidRegistration(errors)
+    login_id, kind = normalise_login(login)
+    if db.execute("SELECT 1 FROM user_credentials WHERE login_id = ?", (login_id,)).fetchone():
+        raise InvalidRegistration(["An account with this mobile number or email already exists. "
+                                   "Please sign in."])
+    hashed = hash_password(password)
+    stamp = _stamp(_now())
+    for _ in range(3):  # a second sign-up at the same moment could pick the same citizen ID
+        try:
+            with db:
+                citizen_id = _next_citizen_id(db)
+                user_id = db.execute(
+                    "INSERT INTO users (display_name, role) VALUES (?, 'CITIZEN')",
+                    (" ".join(name.split()),)).lastrowid
+                db.execute(
+                    "INSERT INTO user_credentials (user_id, citizen_id, login_id, login_kind, "
+                    "password_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                    (user_id, citizen_id, login_id, kind, hashed, stamp))
+                db.execute(
+                    "INSERT INTO audit_log (user_id, event_type, details, created_at) "
+                    "VALUES (?, 'CITIZEN_REGISTERED', ?, ?)",
+                    (user_id, f"Citizen account {citizen_id} created.", stamp))
+            return {"user_id": user_id, "citizen_id": citizen_id}
+        except sqlite3.IntegrityError as problem:
+            if "login_id" in str(problem):
+                raise InvalidRegistration(["An account with this mobile number or email "
+                                           "already exists. Please sign in."])
+    raise InvalidRegistration(["The account could not be created. Please try again."])
+
+
+def sign_in(db: sqlite3.Connection, login: str, password: str, role: str = "CITIZEN") -> dict:
+    """Check the credentials for an account of this role. Returns {"user_id", "token"}.
+
+    Raises AuthFailed. A valid password for a different role, or for a switched-off
+    account, fails with the same message.
+    """
+    parsed = normalise_login(login)
+    row = None
+    if parsed:
+        row = db.execute(
+            "SELECT c.*, u.role FROM user_credentials c JOIN users u USING (user_id) "
+            "WHERE c.login_id = ?", (parsed[0],)).fetchone()
+    now = _now()
+    if row and row["locked_until"] and row["locked_until"] > _stamp(now):
+        raise AuthFailed("Too many incorrect attempts. Please try again in a few minutes.")
+    good = verify_password(password or "", row["password_hash"] if row else _dummy_hash())
+    if not row or not good or row["role"] != role or not row["is_active"]:
+        if row:
+            attempts = row["failed_attempts"] + 1
+            lock = _stamp(now + timedelta(minutes=LOCK_MINUTES)) if attempts >= MAX_FAILED else None
+            with db:
+                db.execute("UPDATE user_credentials SET failed_attempts = ?, locked_until = ? "
+                           "WHERE user_id = ?", (0 if lock else attempts, lock, row["user_id"]))
+        raise AuthFailed(GENERIC_FAILURE)
+    with db:
+        db.execute("UPDATE user_credentials SET failed_attempts = 0, locked_until = NULL, "
+                   "last_login_at = ? WHERE user_id = ?", (_stamp(now), row["user_id"]))
+        db.execute("INSERT INTO audit_log (user_id, event_type, details, created_at) "
+                   "VALUES (?, ?, ?, ?)",
+                   (row["user_id"], "CITIZEN_SIGNED_IN" if role == "CITIZEN" else "STAFF_SIGNED_IN",
+                    f"{role.replace('_', ' ').title()} signed in.", _stamp(now)))
+    return {"user_id": row["user_id"], "token": start_session(db, row["user_id"])}
+
+
+# --- sessions -----------------------------------------------------------------------
+
+
+def _token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def start_session(db: sqlite3.Connection, user_id: int, hours: float = SESSION_HOURS,
+                  now: datetime | None = None) -> str:
+    now = now or _now()
+    token = secrets.token_urlsafe(32)
+    with db:
+        db.execute("INSERT INTO user_sessions (session_hash, user_id, created_at, expires_at) "
+                   "VALUES (?, ?, ?, ?)",
+                   (_token_hash(token), user_id, _stamp(now), _stamp(now + timedelta(hours=hours))))
+    return token
+
+
+def session_user_id(db: sqlite3.Connection, token: str | None,
+                    now: datetime | None = None, role: str = "CITIZEN") -> int | None:
+    """The signed-in user's user_id for this role, or None if the token is missing, expired,
+    revoked, or belongs to an account of another role or one that is switched off."""
+    if not token:
+        return None
+    row = db.execute(
+        "SELECT s.user_id FROM user_sessions s JOIN users u USING (user_id) "
+        "JOIN user_credentials c USING (user_id) "
+        "WHERE s.session_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ? "
+        "AND u.role = ? AND c.is_active = 1",
+        (_token_hash(token), _stamp(now or _now()), role)).fetchone()
+    return row["user_id"] if row else None
+
+
+def require_citizen(db: sqlite3.Connection, token: str | None) -> int:
+    """Backend check for any citizen action. Raises AccessDenied without a valid session."""
+    user_id = session_user_id(db, token)
+    if user_id is None:
+        raise AccessDenied("Please sign in to continue.")
+    return user_id
+
+
+def sign_out(db: sqlite3.Connection, token: str | None) -> None:
+    if token:
+        with db:
+            db.execute("UPDATE user_sessions SET revoked_at = ? WHERE session_hash = ? "
+                       "AND revoked_at IS NULL", (_stamp(_now()), _token_hash(token)))
+
+
+# --- demo accounts ------------------------------------------------------------------
+
+
+def seed_demo_citizens(db: sqlite3.Connection) -> int:
+    """Give each existing demo citizen a login. Safe to repeat: it only adds missing ones.
+
+    Login is the citizen's mobile number from their applicant record. Their user ID,
+    citizen ID, applicant record and applications are not touched.
+    """
+    rows = db.execute(
+        "SELECT u.user_id, u.applicant_id, a.mobile FROM users u "
+        "JOIN applicants a USING (applicant_id) "
+        "WHERE u.role = 'CITIZEN' AND u.user_id NOT IN (SELECT user_id FROM user_credentials) "
+        "ORDER BY u.user_id").fetchall()
+    stamp = _stamp(_now())
+    added = 0
+    with db:
+        for row in rows:
+            if db.execute("SELECT 1 FROM user_credentials WHERE login_id = ?",
+                          (row["mobile"],)).fetchone():
+                continue  # a real registration already uses this mobile. Never overwrite it.
+            db.execute(
+                "INSERT INTO user_credentials (user_id, citizen_id, login_id, login_kind, "
+                "password_hash, is_demo, created_at) VALUES (?, ?, ?, 'MOBILE', ?, 1, ?)",
+                (row["user_id"], row["applicant_id"], row["mobile"], hash_password(DEMO_PASSWORD),
+                 stamp))
+            added += 1
+    return added
+
+
+# --- demo staff accounts (development only) ------------------------------------------
+
+DEMO_STAFF_PASSWORD = "DemoStaff#2026"
+STAFF_ROLES = ("CASE_WORKER", "SUPERVISOR")  # Demo Admin is retired; existing admin rows are left untouched
+STAFF_LOGIN_PREFIX = {"CASE_WORKER": "caseworker", "SUPERVISOR": "supervisor", "DEMO_ADMIN": "admin"}
+
+
+def staff_login_for(role: str, position: int) -> str:
+    return f"{STAFF_LOGIN_PREFIX[role]}{position}@welfare.demo"
+
+
+def seed_demo_staff(db: sqlite3.Connection) -> int:
+    """Give each existing staff user a login (caseworker1@welfare.demo ...). Only adds missing
+    ones. Never changes an existing login or password. Staff cannot register themselves."""
+    stamp = _stamp(_now())
+    added = 0
+    with db:
+        for role in STAFF_ROLES:
+            users = db.execute("SELECT user_id FROM users WHERE role = ? ORDER BY user_id", (role,)).fetchall()
+            for position, user in enumerate(users, start=1):
+                if db.execute("SELECT 1 FROM user_credentials WHERE user_id = ?", (user["user_id"],)).fetchone():
+                    continue
+                login = staff_login_for(role, position)
+                if db.execute("SELECT 1 FROM user_credentials WHERE login_id = ?", (login,)).fetchone():
+                    continue
+                db.execute("INSERT INTO user_credentials (user_id, login_id, login_kind, password_hash, "
+                           "is_demo, created_at) VALUES (?, ?, 'EMAIL', ?, 1, ?)",
+                           (user["user_id"], login, hash_password(DEMO_STAFF_PASSWORD), stamp))
+                added += 1
+    return added

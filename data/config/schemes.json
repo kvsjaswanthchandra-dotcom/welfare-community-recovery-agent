@@ -1,0 +1,630 @@
+{
+  "config_version": "1.2",
+  "approval": {
+    "status": "APPROVED",
+    "approved_by": "Project owner (criteria proposal v1.2 and decisions of 2026-12-10)",
+    "approved_on": "2026-12-10",
+    "note": "Version 1.2 applies the criteria proposal in docs/SCHEME_CRITERIA_PROPOSAL.md with the owner's decisions: age bands 18-70 / 18-65 / 18-60; at most 10 workers (Small Business); at least 1 year in the activity (Livelihood); one open application or draft per citizen per scheme; applying is allowed when screening shows unmet criteria, with a warning; state name Telangana (demo). Scheme names now start with 'Demo'. Every version 1.1 criterion value, field and document is unchanged. Any further change must raise the version and be approved again. If status is not APPROVED, the eligibility engine and application forms must refuse to use this file."
+  },
+  "notice": "These schemes and eligibility criteria are fictional demonstration assumptions for an internship prototype. They are not official government schemes or rules.",
+  "legacy_schemes": {
+    "AP-CLSS": {
+      "rules_file": "data/processed/scheme_rules.json",
+      "published": false,
+      "reason": "Existing scheme of the 75 synthetic applications. Kept unchanged for the recovery engine. Not shown in Browse Schemes and not open for new applications."
+    }
+  },
+  "common": {
+    "district_choices": [
+      "Demo North",
+      "Demo South",
+      "Demo East",
+      "Demo West",
+      "Demo Central"
+    ],
+    "upload_rules": {
+      "accepted_extensions": [
+        ".pdf",
+        ".jpg",
+        ".jpeg",
+        ".png"
+      ],
+      "accepted_mime_types": [
+        "application/pdf",
+        "image/jpeg",
+        "image/png"
+      ],
+      "max_size_mb": 5
+    },
+    "stages": {
+      "SUBMITTED": {
+        "max_days": null,
+        "bank_details_required": false
+      },
+      "DOC_VERIFICATION": {
+        "max_days": 7,
+        "bank_details_required": false
+      },
+      "DEPT_SCRUTINY": {
+        "max_days": 10,
+        "bank_details_required": false
+      },
+      "COMPLETED": {
+        "max_days": null,
+        "bank_details_required": false
+      },
+      "REJECTED": {
+        "max_days": null,
+        "bank_details_required": false
+      }
+    },
+    "applicant_fields": [
+      {
+        "key": "name",
+        "label": "Full name",
+        "section": "applicant",
+        "type": "text",
+        "required": true,
+        "editable": false,
+        "prefill_from": "profile.name",
+        "stored_in": "applicants.name"
+      },
+      {
+        "key": "mobile",
+        "label": "Mobile number (10 digits)",
+        "section": "applicant",
+        "type": "mobile",
+        "required": true,
+        "prefill_from": "profile.mobile",
+        "stored_in": "applicants.mobile"
+      },
+      {
+        "key": "district",
+        "label": "District",
+        "section": "applicant",
+        "type": "choice",
+        "choices_from": "common.district_choices",
+        "required": true,
+        "prefill_from": "profile.district",
+        "stored_in": "applicants.district"
+      },
+      {
+        "key": "locality",
+        "label": "Locality",
+        "section": "applicant",
+        "type": "text",
+        "required": false,
+        "max_length": 80,
+        "prefill_from": "profile.locality",
+        "stored_in": "applicants.locality"
+      },
+      {
+        "key": "annual_household_income",
+        "label": "Annual household income (INR)",
+        "section": "household_income",
+        "type": "number",
+        "required": true,
+        "min": 0,
+        "max": 100000000,
+        "prefill_from": "eligibility.annual_household_income",
+        "stored_in": "applications.annual_household_income"
+      },
+      {
+        "key": "livelihood_sector",
+        "label": "Livelihood sector",
+        "section": "livelihood",
+        "type": "choice",
+        "choices_from": "scheme.allowed_sectors",
+        "required": true,
+        "prefill_from": "eligibility.livelihood_sector",
+        "stored_in": "applications.livelihood_sector"
+      }
+    ],
+    "state": "Telangana (demo)",
+    "coverage_notice": "The state, the five districts and the scheme coverage are fictional demonstration data.",
+    "income_bands": [
+      {
+        "code": "B1",
+        "label": "Up to INR 1,00,000",
+        "min": 0,
+        "max": 100000
+      },
+      {
+        "code": "B2",
+        "label": "INR 1,00,001 to 2,00,000",
+        "min": 100001,
+        "max": 200000
+      },
+      {
+        "code": "B3",
+        "label": "INR 2,00,001 to 2,50,000",
+        "min": 200001,
+        "max": 250000
+      },
+      {
+        "code": "B4",
+        "label": "INR 2,50,001 to 3,00,000",
+        "min": 250001,
+        "max": 300000
+      },
+      {
+        "code": "B5",
+        "label": "INR 3,00,001 to 5,00,000",
+        "min": 300001,
+        "max": 500000
+      },
+      {
+        "code": "B6",
+        "label": "Above INR 5,00,000",
+        "min": 500001,
+        "max": null
+      }
+    ]
+  },
+  "schemes": {
+    "DEMO-FARM": {
+      "version": "1.2",
+      "published": true,
+      "name": "Demo Farmer Support Scheme",
+      "icon": "agriculture",
+      "short_purpose": "Support for small farming households.",
+      "purpose": "Helps farming households with small landholdings apply for support and follow their application.",
+      "intended_group": "Applicants whose livelihood sector is agriculture.",
+      "allowed_sectors": [
+        "AGRICULTURE"
+      ],
+      "demo_assumptions": [
+        "Age: 18 to 70 years (fictional assumption).",
+        "Income limit: INR 2,00,000 a year.",
+        "Land limit: up to 5 acres cultivated.",
+        "Open to applicants in the five listed districts."
+      ],
+      "eligibility_criteria": [
+        {
+          "id": "sector",
+          "question": "What is your main livelihood?",
+          "answer_type": "choice",
+          "choices_from": "all_sectors",
+          "rule": {
+            "type": "one_of",
+            "values": [
+              "AGRICULTURE"
+            ]
+          },
+          "summary": "Main livelihood is agriculture",
+          "source": "profile"
+        },
+        {
+          "id": "age",
+          "question": "What is your age?",
+          "answer_type": "number",
+          "min": 0,
+          "max": 120,
+          "source": "profile",
+          "rule": {
+            "type": "between",
+            "min": 18,
+            "max": 70
+          },
+          "summary": "Age 18 to 70 years"
+        },
+        {
+          "id": "annual_household_income",
+          "question": "What is your annual household income (INR)?",
+          "answer_type": "number",
+          "min": 0,
+          "rule": {
+            "type": "at_most",
+            "value": 200000
+          },
+          "summary": "Annual household income up to INR 2,00,000",
+          "source": "profile"
+        },
+        {
+          "id": "district",
+          "question": "Which district do you live in?",
+          "answer_type": "choice",
+          "choices_from": "common.district_choices",
+          "allow_other": true,
+          "rule": {
+            "type": "one_of",
+            "values_from": "common.district_choices"
+          },
+          "summary": "Lives in one of the listed districts",
+          "source": "profile"
+        },
+        {
+          "id": "cultivates_land",
+          "question": "Do you cultivate farm land (owned or leased)?",
+          "answer_type": "yes_no_unsure",
+          "rule": {
+            "type": "equals",
+            "value": true
+          },
+          "summary": "Cultivates farm land",
+          "source": "screening"
+        },
+        {
+          "id": "landholding_acres",
+          "question": "How many acres of land do you cultivate?",
+          "answer_type": "number",
+          "min": 0,
+          "max": 1000,
+          "rule": {
+            "type": "at_most",
+            "value": 5
+          },
+          "summary": "Cultivated land up to 5 acres",
+          "source": "screening"
+        }
+      ],
+      "form_fields": [
+        {
+          "key": "landholding_acres",
+          "label": "Land cultivated (acres)",
+          "section": "scheme_specific",
+          "type": "number",
+          "required": true,
+          "min": 0,
+          "max": 1000,
+          "prefill_from": "eligibility.landholding_acres"
+        },
+        {
+          "key": "land_tenure",
+          "label": "Is the land owned or leased?",
+          "section": "scheme_specific",
+          "type": "choice",
+          "choices": [
+            "OWNED",
+            "LEASED",
+            "BOTH"
+          ],
+          "required": true
+        },
+        {
+          "key": "main_crop",
+          "label": "Main crop",
+          "section": "scheme_specific",
+          "type": "text",
+          "required": false,
+          "max_length": 60
+        }
+      ],
+      "required_documents": {
+        "IDENTITY_PROOF": {
+          "label": "Identity / name proof",
+          "valid_for_days": 3650,
+          "name_must_match": true
+        },
+        "INCOME_CERTIFICATE": {
+          "label": "Income proof",
+          "valid_for_days": 180,
+          "name_must_match": true
+        },
+        "LAND_RECORD": {
+          "label": "Land or cultivation record",
+          "valid_for_days": 365,
+          "name_must_match": true
+        }
+      },
+      "stages_from": "common.stages",
+      "restrictions": [
+        "A citizen may have only one open application or draft for this scheme at a time. A new one is possible after the earlier application is closed or withdrawn.",
+        "Preliminary screening is not an approval or rejection. A person reviews every submitted application."
+      ]
+    },
+    "DEMO-BIZ": {
+      "version": "1.2",
+      "published": true,
+      "name": "Demo Small Business Support Scheme",
+      "icon": "storefront",
+      "short_purpose": "Support for people running a small business.",
+      "purpose": "Helps small business owners and street vendors apply for support and follow their application.",
+      "intended_group": "Applicants operating a small business or street vending activity.",
+      "allowed_sectors": [
+        "SMALL_BUSINESS",
+        "STREET_VENDOR"
+      ],
+      "demo_assumptions": [
+        "Age: 18 to 65 years (fictional assumption).",
+        "Income limit: INR 3,00,000 a year.",
+        "The business must have been running for at least 6 months.",
+        "Open to applicants in the five listed districts.",
+        "At most 10 people working in the business, including the applicant (fictional assumption)."
+      ],
+      "eligibility_criteria": [
+        {
+          "id": "sector",
+          "question": "What is your main livelihood?",
+          "answer_type": "choice",
+          "choices_from": "all_sectors",
+          "rule": {
+            "type": "one_of",
+            "values": [
+              "SMALL_BUSINESS",
+              "STREET_VENDOR"
+            ]
+          },
+          "summary": "Main livelihood is a small business or street vending",
+          "source": "profile"
+        },
+        {
+          "id": "age",
+          "question": "What is your age?",
+          "answer_type": "number",
+          "min": 0,
+          "max": 120,
+          "source": "profile",
+          "rule": {
+            "type": "between",
+            "min": 18,
+            "max": 65
+          },
+          "summary": "Age 18 to 65 years"
+        },
+        {
+          "id": "annual_household_income",
+          "question": "What is your annual household income (INR)?",
+          "answer_type": "number",
+          "min": 0,
+          "rule": {
+            "type": "at_most",
+            "value": 300000
+          },
+          "summary": "Annual household income up to INR 3,00,000",
+          "source": "profile"
+        },
+        {
+          "id": "district",
+          "question": "Which district do you live in?",
+          "answer_type": "choice",
+          "choices_from": "common.district_choices",
+          "allow_other": true,
+          "rule": {
+            "type": "one_of",
+            "values_from": "common.district_choices"
+          },
+          "summary": "Lives in one of the listed districts",
+          "source": "profile"
+        },
+        {
+          "id": "months_in_operation",
+          "question": "For how many months has the business been running?",
+          "answer_type": "number",
+          "min": 0,
+          "max": 1200,
+          "rule": {
+            "type": "at_least",
+            "value": 6
+          },
+          "summary": "Business running for at least 6 months",
+          "source": "screening"
+        },
+        {
+          "id": "workers_count",
+          "question": "How many people work in the business, including you?",
+          "answer_type": "number",
+          "min": 1,
+          "max": 100,
+          "source": "screening",
+          "rule": {
+            "type": "at_most",
+            "value": 10
+          },
+          "summary": "At most 10 people working in the business"
+        }
+      ],
+      "form_fields": [
+        {
+          "key": "business_activity",
+          "label": "Type of business",
+          "section": "scheme_specific",
+          "type": "choice",
+          "choices": [
+            "RETAIL_SHOP",
+            "FOOD_STALL",
+            "REPAIR_SERVICE",
+            "TAILORING",
+            "OTHER"
+          ],
+          "required": true
+        },
+        {
+          "key": "business_name",
+          "label": "Business name (if any)",
+          "section": "scheme_specific",
+          "type": "text",
+          "required": false,
+          "max_length": 80
+        },
+        {
+          "key": "months_in_operation",
+          "label": "Months in operation",
+          "section": "scheme_specific",
+          "type": "number",
+          "required": true,
+          "min": 0,
+          "max": 1200,
+          "prefill_from": "eligibility.months_in_operation"
+        },
+        {
+          "key": "workers_count",
+          "label": "Number of people working in the business, including you",
+          "section": "scheme_specific",
+          "type": "number",
+          "required": true,
+          "min": 1,
+          "max": 100,
+          "prefill_from": "eligibility.workers_count"
+        }
+      ],
+      "required_documents": {
+        "IDENTITY_PROOF": {
+          "label": "Identity / name proof",
+          "valid_for_days": 3650,
+          "name_must_match": true
+        },
+        "INCOME_CERTIFICATE": {
+          "label": "Income proof",
+          "valid_for_days": 180,
+          "name_must_match": true
+        },
+        "BUSINESS_PROOF": {
+          "label": "Business activity proof (for example a shop or vending registration)",
+          "valid_for_days": 365,
+          "name_must_match": true
+        }
+      },
+      "stages_from": "common.stages",
+      "restrictions": [
+        "A citizen may have only one open application or draft for this scheme at a time. A new one is possible after the earlier application is closed or withdrawn.",
+        "Preliminary screening is not an approval or rejection. A person reviews every submitted application."
+      ]
+    },
+    "DEMO-LIVE": {
+      "version": "1.2",
+      "published": true,
+      "name": "Demo Livelihood Assistance Scheme",
+      "icon": "handyman",
+      "short_purpose": "Support for self-employed people, artisans and service workers.",
+      "purpose": "Helps self-employed people, artisans and service workers apply for support and follow their application.",
+      "intended_group": "Self-employed people, artisans and handicraft workers, and service workers.",
+      "allowed_sectors": [
+        "SELF_EMPLOYED",
+        "ARTISAN_HANDICRAFT",
+        "SERVICE_WORKER"
+      ],
+      "demo_assumptions": [
+        "Age: 18 to 60 years (fictional assumption).",
+        "Income limit: INR 2,50,000 a year.",
+        "Open to applicants in the five listed districts.",
+        "At least 1 year doing this work (fictional assumption)."
+      ],
+      "eligibility_criteria": [
+        {
+          "id": "sector",
+          "question": "What is your main livelihood?",
+          "answer_type": "choice",
+          "choices_from": "all_sectors",
+          "rule": {
+            "type": "one_of",
+            "values": [
+              "SELF_EMPLOYED",
+              "ARTISAN_HANDICRAFT",
+              "SERVICE_WORKER"
+            ]
+          },
+          "summary": "Main livelihood is self-employment, artisan/handicraft or service work",
+          "source": "profile"
+        },
+        {
+          "id": "age",
+          "question": "What is your age?",
+          "answer_type": "number",
+          "min": 0,
+          "max": 120,
+          "source": "profile",
+          "rule": {
+            "type": "between",
+            "min": 18,
+            "max": 60
+          },
+          "summary": "Age 18 to 60 years"
+        },
+        {
+          "id": "annual_household_income",
+          "question": "What is your annual household income (INR)?",
+          "answer_type": "number",
+          "min": 0,
+          "rule": {
+            "type": "at_most",
+            "value": 250000
+          },
+          "summary": "Annual household income up to INR 2,50,000",
+          "source": "profile"
+        },
+        {
+          "id": "district",
+          "question": "Which district do you live in?",
+          "answer_type": "choice",
+          "choices_from": "common.district_choices",
+          "allow_other": true,
+          "rule": {
+            "type": "one_of",
+            "values_from": "common.district_choices"
+          },
+          "summary": "Lives in one of the listed districts",
+          "source": "profile"
+        },
+        {
+          "id": "years_in_activity",
+          "question": "For how many years have you done this work?",
+          "answer_type": "number",
+          "min": 0,
+          "max": 80,
+          "source": "screening",
+          "rule": {
+            "type": "at_least",
+            "value": 1
+          },
+          "summary": "At least 1 year doing this work"
+        }
+      ],
+      "form_fields": [
+        {
+          "key": "livelihood_activity",
+          "label": "Describe your work (for example weaving, plumbing, tailoring)",
+          "section": "scheme_specific",
+          "type": "text",
+          "required": true,
+          "max_length": 80
+        },
+        {
+          "key": "years_in_activity",
+          "label": "Years doing this work",
+          "section": "scheme_specific",
+          "type": "number",
+          "required": true,
+          "min": 0,
+          "max": 80,
+          "prefill_from": "eligibility.years_in_activity"
+        },
+        {
+          "key": "work_location",
+          "label": "Where do you mainly work?",
+          "section": "scheme_specific",
+          "type": "choice",
+          "choices": [
+            "HOME",
+            "WORKSHOP",
+            "CUSTOMER_PREMISES",
+            "MOBILE"
+          ],
+          "required": true
+        }
+      ],
+      "required_documents": {
+        "IDENTITY_PROOF": {
+          "label": "Identity / name proof",
+          "valid_for_days": 3650,
+          "name_must_match": true
+        },
+        "INCOME_CERTIFICATE": {
+          "label": "Income proof",
+          "valid_for_days": 180,
+          "name_must_match": true
+        },
+        "LIVELIHOOD_PROOF": {
+          "label": "Livelihood proof (for example an artisan card, work certificate or photo of work)",
+          "valid_for_days": 365,
+          "name_must_match": false
+        }
+      },
+      "stages_from": "common.stages",
+      "restrictions": [
+        "A citizen may have only one open application or draft for this scheme at a time. A new one is possible after the earlier application is closed or withdrawn.",
+        "Preliminary screening is not an approval or rejection. A person reviews every submitted application."
+      ]
+    }
+  }
+}
