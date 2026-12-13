@@ -161,7 +161,10 @@ def test_the_real_database_is_not_changed_by_loading_schemes():
     if not path.exists():
         pytest.skip("no local database")
     db = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
-    assert db.execute("SELECT DISTINCT scheme_id FROM applications").fetchall() == [("AP-CLSS",)]
+    # The original synthetic records stay on AP-CLSS. Applications a citizen submits later through the
+    # portal (for example to DEMO-FARM) are new rows and are not part of this check.
+    original = db.execute("SELECT DISTINCT scheme_id FROM applications WHERE application_id <= 'APP077'").fetchall()
+    assert original == [("AP-CLSS",)]
     db.close()
 
 

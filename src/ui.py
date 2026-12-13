@@ -52,6 +52,7 @@ NAV_ICONS = {
     "Synthetic User Management": ":material/manage_accounts:",
     "My Cases": ":material/assignment_ind:",
     "Case Workspace": ":material/fact_check:",
+    "Document Reviews": ":material/plagiarism:",
     "Pending Reviews": ":material/rule:",
     "Evidence Review": ":material/find_in_page:",
     "Assign Cases": ":material/person_add:",

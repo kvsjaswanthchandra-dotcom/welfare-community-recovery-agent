@@ -146,7 +146,7 @@ def _staff_read_check(db, user_id, application_id) -> str:
 def case_file(db: sqlite3.Connection, user_id: int, application_id: str) -> dict:
     """Everything a case worker or supervisor needs, with each part labelled by its source."""
     _staff_read_check(db, user_id, application_id)
-    case = data.get_case(db, application_id)
+    case = data._load_case(db, application_id)
     files = [dict(r) for r in db.execute(
         "SELECT f.file_id, f.required_type, f.original_name, f.mime_type, f.size_bytes, f.uploaded_at, "
         "f.document_id FROM uploaded_files f WHERE f.application_id = ? AND f.status = 'UPLOADED' "
@@ -199,6 +199,76 @@ def notes(db: sqlite3.Connection, user_id: int, application_id: str) -> list[dic
                                 "WHERE n.application_id = ? ORDER BY n.note_id DESC", (application_id,))]
 
 
+# --- issue verification (human) ------------------------------------------------------------
+
+ISSUE_OUTCOMES = {"RESOLVE": "RESOLVED", "WAIVE": "WAIVED", "REOPEN": "OPEN"}
+ISSUE_EVENTS = ("ISSUE_AWAITING_VERIFICATION", "ISSUE_VERIFIED_RESOLVED", "ISSUE_WAIVED",
+                "ISSUE_REOPENED", "ISSUE_RESOLVED")
+
+
+def _still_detected(db: sqlite3.Connection, issue) -> bool:
+    """True if the Python checks still find this exact problem today."""
+    from src.issue_service import detect  # local import: issue_service is the rule engine
+    today = datetime.fromisoformat(data.demo_date()).date()
+    key = (issue["issue_code"], issue["field"], issue["document_id"], issue["event_id"])
+    return any((p["issue_code"], p["field"], p["document_id"], p["event_id"]) == key
+               for p in detect(db, issue["application_id"], today))
+
+
+def verify_issue(db: sqlite3.Connection, user_id: int, issue_id: int, outcome: str, note: str) -> str:
+    """Case worker records what happened to one issue. Returns the new status.
+
+    RESOLVE  the fix is checked and correct. Refused while Python still finds the problem.
+    WAIVE    the issue does not need fixing, with a reason. A P1 issue cannot be waived by a
+             case worker: it must go to the supervisor as an escalation.
+    REOPEN   a fix waiting for verification is not good enough; the issue is open again.
+    """
+    row = db.execute("SELECT * FROM issues WHERE issue_id = ?", (issue_id,)).fetchone()
+    if row is None:
+        raise AccessDenied("No such issue.")
+    require_assigned(db, user_id, row["application_id"])
+    if outcome not in ISSUE_OUTCOMES:
+        raise InvalidInput("Choose resolve, waive or reopen.")
+    text = _text(note, "The reason", 1000)
+    status = row["status"]
+    if outcome == "REOPEN" and status != "AWAITING_VERIFICATION":
+        raise InvalidInput("Only an issue waiting for verification can be reopened.")
+    if outcome in ("RESOLVE", "WAIVE") and status not in OPEN_STATUSES:
+        raise InvalidInput("This issue is already closed.")
+    if outcome == "RESOLVE" and _still_detected(db, row):
+        raise InvalidInput("The Python checks still find this problem, so it cannot be marked resolved. "
+                           "Ask the citizen for a correction, or waive it with a reason.")
+    if outcome == "WAIVE" and row["priority"] == "P1":
+        raise InvalidInput("A P1 issue cannot be waived by a case worker. Send an escalation to the supervisor.")
+    new_status = ISSUE_OUTCOMES[outcome]
+    event = {"RESOLVE": "ISSUE_VERIFIED_RESOLVED", "WAIVE": "ISSUE_WAIVED", "REOPEN": "ISSUE_REOPENED"}[outcome]
+    now = _now()
+    with db:
+        if new_status == "OPEN":
+            db.execute("UPDATE issues SET status = 'OPEN', resolved_at = NULL WHERE issue_id = ?", (issue_id,))
+        else:
+            db.execute("UPDATE issues SET status = ?, resolved_at = ? WHERE issue_id = ?", (new_status, now, issue_id))
+            db.execute("UPDATE recovery_actions SET completed_at = ? WHERE issue_id = ? AND completed_at IS NULL",
+                       (now, issue_id))
+        db.execute("INSERT INTO audit_log (user_id, application_id, event_type, details, created_at) VALUES "
+                   "(?, ?, ?, ?, ?)",
+                   (user_id, row["application_id"], event,
+                    f"Issue {issue_id} ({row['issue_code']}) moved from {status} to {new_status}. Reason: {text}", now))
+    return new_status
+
+
+def issue_history(db: sqlite3.Connection, user_id: int, application_id: str) -> list[dict]:
+    """Every recorded change of an issue's status on this application, newest first."""
+    _staff_read_check(db, user_id, application_id)
+    marks = ",".join("?" for _ in ISSUE_EVENTS)
+    return [{"when": r["created_at"].replace("T", " ")[:16], "by": r["display_name"] or "System (Python checks)",
+             "event": r["event_type"], "details": r["details"]}
+            for r in db.execute(
+                "SELECT a.*, u.display_name FROM audit_log a LEFT JOIN users u ON u.user_id = a.user_id "
+                f"WHERE a.application_id = ? AND a.event_type IN ({marks}) ORDER BY a.audit_id DESC",
+                (application_id, *ISSUE_EVENTS))]
+
+
 # --- previous resolved cases (Python retrieval) -----------------------------------------
 
 
@@ -209,7 +279,8 @@ def similar_cases(db: sqlite3.Connection, user_id: int, application_id: str, lim
     """
     _staff_read_check(db, user_id, application_id)
     codes = [r[0] for r in db.execute("SELECT DISTINCT issue_code FROM issues WHERE application_id = ? "
-                                      "AND status IN ('OPEN', 'AWAITING_VERIFICATION')", (application_id,))]
+                                      "AND status IN ('OPEN', 'AWAITING_VERIFICATION', 'RESOLVED')",
+                                      (application_id,))]
     found: list[dict] = []
     for code in codes:
         for r in db.execute(
@@ -233,7 +304,7 @@ def similar_cases(db: sqlite3.Connection, user_id: int, application_id: str, lim
 
 def case_facts(db: sqlite3.Connection, application_id: str) -> dict:
     """Recorded facts only, with no names or contact details. This is all the AI sees."""
-    case = data.get_case(db, application_id)
+    case = data._load_case(db, application_id)
     app = case["application"]
     stage, entered = citizen_service._stage_of(db, application_id)
     return {
@@ -425,6 +496,9 @@ def submit_recommendation(db: sqlite3.Connection, user_id: int, application_id: 
     summary, rationale = _text(summary, "The summary", 400), _text(rationale, "The reasons", 3000)
     if kind == "APPLICATION_OUTCOME" and _application(db, application_id)["application_status"] not in ("SUBMITTED", "ACTIVE"):
         raise InvalidInput("Only an open application can have an outcome proposed.")
+    if kind == "APPLICATION_OUTCOME" and proposed_outcome == "APPROVE":
+        from src import document_verification  # uncertain evidence is never silently accepted
+        document_verification.require_documents_settled(db, application_id)
     now = _now()
     try:
         with db:

@@ -1,8 +1,16 @@
 """Runs every check on a saved application and keeps its issue records up to date.
 
 Goes in:   a database connection, an application ID and the date to check against.
-Comes out: new rows in issues and recovery_actions. An open issue that is no longer
-           found becomes RESOLVED. Running it twice adds nothing.
+Comes out: new rows in issues and recovery_actions. Running it twice adds nothing.
+
+Issue lifecycle (Python detects, a person verifies):
+  OPEN                   Python found the problem.
+  AWAITING_VERIFICATION  Python no longer finds it (for example a new document was recorded),
+                         but a case worker has not checked the fix yet.
+  RESOLVED / WAIVED      Only a case worker sets these (src/case_service.verify_issue), with a
+                         reason. The one exception is a delay issue (SYSTEM_RESOLVED_CODES): it
+                         clears by itself when the application leaves the late stage, which is a
+                         recorded stage event, not a judgement.
 
 An unexplained delay has two issues (late, and no recorded reason) but only one
 recovery action, because both are the same delay.
@@ -23,6 +31,9 @@ from src.validation import ISSUE_CATALOG_PATH, load_json, validate_application
 # The legacy AP-CLSS rules, kept for the existing New Application form and older callers.
 RULES = get_scheme_rules(LEGACY_SCHEME_ID)
 CATALOG = load_json(ISSUE_CATALOG_PATH)
+
+# Delay issues end when the stage changes; nobody needs to verify that.
+SYSTEM_RESOLVED_CODES = frozenset({"WF_STAGE_OVERDUE", "WF_STALL_UNEXPLAINED"})
 
 ACTION_TYPES = {
     "DOC_MISSING": "REQUEST_DOCUMENT",
@@ -94,8 +105,14 @@ def sync_issues(
     application_id: str,
     as_of: date,
     case_worker_id: int | None = None,
+    assume_verified: bool = False,
 ) -> None:
-    """Save new problems and resolve the ones that have gone. The caller commits."""
+    """Save new problems and move the ones that have gone. The caller commits.
+
+    A problem that has gone becomes AWAITING_VERIFICATION, so a case worker must confirm it.
+    assume_verified=True is only for loading the synthetic history (src/seed.py), whose
+    earlier fixes are recorded as already checked by the case worker of that sample case.
+    """
     now = f"{as_of.isoformat()}T18:00:00"
     found = {_key(p): p for p in detect(connection, application_id, as_of)}
     open_rows = connection.execute(
@@ -104,13 +121,24 @@ def sync_issues(
     existing = {_key(r): r for r in open_rows}
 
     for key, issue in existing.items():
-        if key not in found:
+        if key in found:
+            continue
+        if assume_verified or issue["issue_code"] in SYSTEM_RESOLVED_CODES:
             connection.execute(
                 "UPDATE issues SET status = 'RESOLVED', resolved_at = ? WHERE issue_id = ?",
                 (now, issue["issue_id"]))
             connection.execute(
                 "UPDATE recovery_actions SET completed_at = ? "
                 "WHERE issue_id = ? AND completed_at IS NULL", (now, issue["issue_id"]))
+        elif issue["status"] == "OPEN":
+            connection.execute(
+                "UPDATE issues SET status = 'AWAITING_VERIFICATION' WHERE issue_id = ?",
+                (issue["issue_id"],))
+            connection.execute(
+                "INSERT INTO audit_log (user_id, application_id, event_type, details, created_at) "
+                "VALUES (NULL, ?, 'ISSUE_AWAITING_VERIFICATION', ?, ?)",
+                (application_id, f"Issue {issue['issue_id']} ({issue['issue_code']}) is no longer "
+                 "found by the Python checks. A case worker must verify the fix.", now))
 
     for key, problem in found.items():
         if key in existing:

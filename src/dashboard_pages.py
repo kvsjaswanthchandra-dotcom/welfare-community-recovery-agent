@@ -16,23 +16,39 @@ FOREST = "#2563EB"
 def open_case(application_id: str) -> None:
     """Button action: jump to the Case Details page for one application."""
     st.session_state["case_id"] = application_id
+    st.session_state.pop("case_picker", None)  # the requested case wins over a stale widget value
     st.session_state["page"] = "Case Details"
+
+
+def open_workspace_recommend(application_id: str | None = None) -> None:
+    """Button action: jump to Case Workspace on the Recommend tab."""
+    if application_id:
+        st.session_state["cw_case"] = application_id
+    st.session_state["cw_tab"] = "Recommend"
+    st.session_state["page"] = "Case Workspace"
 
 
 # --- C. case details ----------------------------------------------------------------
 
 
-def render_case(db) -> None:
+def render_case(db, user_id: int) -> None:
     st.title("Case Details")
-    ids = data.application_ids(db)
+    ids = data.application_ids(db, user_id)
     if not ids:
-        st.info("There are no applications yet. Load the demo data with `python -m src.seed`.")
+        st.info("No applications are assigned to you yet. Take a case from **My Cases**.")
         return
 
-    if st.session_state.get("case_id") not in ids:
-        st.session_state["case_id"] = ids[0]
-    application_id = st.selectbox("Application", ids, key="case_id")
-    case = data.get_case(db, application_id)
+    requested = st.session_state.get("case_id")
+    if requested not in ids:
+        requested = ids[0]
+    st.session_state["case_id"] = requested
+    # The picker is a separate widget key so a stale, no-longer-allowed value can be cleared
+    # before the widget is drawn. Authorization still happens again in get_case below.
+    if st.session_state.get("case_picker") not in ids:
+        st.session_state.pop("case_picker", None)
+    application_id = st.selectbox("Application", ids, index=ids.index(requested), key="case_picker")
+    st.session_state["case_id"] = application_id
+    case = data.get_case(db, application_id, user_id)
     if case is None:
         st.warning(f"Application {application_id} was not found.")
         return
@@ -142,15 +158,15 @@ def action_rows(actions: list[dict], with_application: bool = False) -> list[dic
 # --- D. recovery actions ------------------------------------------------------------
 
 
-def render_actions(db) -> None:
+def render_actions(db, user_id: int) -> None:
     st.title("Recovery Actions")
-    st.caption("Steps suggested by the recovery engine, with their current status. Approving "
-               "and rejecting them will be added in the next milestone.")
+    st.caption("Recovery steps for your assigned cases. Review evidence and submit "
+               "proposals to a supervisor in Case Workspace → Recommend.")
 
-    everything = data.list_actions(db)
+    everything = data.list_actions(db, user_id)
     if not everything:
-        st.info("There are no recovery actions yet. Load the demo data with "
-                "`python -m src.seed`.")
+        st.info("No recovery actions are recorded for your assigned cases yet. "
+                "Take a case from **My Cases**.")
         return
 
     cards = st.columns(4)
@@ -163,14 +179,14 @@ def render_actions(db) -> None:
                     border=True)
 
     search_col, approval_col, type_col, priority_col, progress_col = st.columns([1.2, 1, 1.3, 1, 1])
-    search = search_col.text_input("Search application ID", placeholder="e.g. APP047")
+    search = search_col.text_input("Search application ID", placeholder="e.g. APP024")
     approval = approval_col.selectbox("Approval", ["All", "PENDING", "APPROVED", "REJECTED"])
-    action_type = type_col.selectbox("Action type", ["All"] + data.action_type_options(db))
+    action_type = type_col.selectbox("Action type", ["All"] + data.action_type_options(db, user_id))
     priority = priority_col.selectbox("Priority", ["All"] + data.PRIORITIES)
     progress = progress_col.selectbox("Progress", data.PROGRESS_CHOICES, index=1)
 
     actions = data.list_actions(
-        db, search=search,
+        db, user_id, search=search,
         approval_status=None if approval == "All" else approval,
         action_type=None if action_type == "All" else action_type,
         priority=None if priority == "All" else priority,
@@ -179,6 +195,10 @@ def render_actions(db) -> None:
     st.markdown(f"**{len(actions)}** of {len(everything)} actions shown")
     if not actions:
         st.info("No recovery actions match these filters.")
+        st.button("Go to Case Workspace → Recommend",
+                  key="actions_go_workspace_empty",
+                  on_click=open_workspace_recommend,
+                  args=(everything[0]["application_id"],))
         return
     selection = st.dataframe(
         pd.DataFrame(action_rows(actions, with_application=True)), hide_index=True,
@@ -187,8 +207,18 @@ def render_actions(db) -> None:
     chosen = selection.selection.rows
     if chosen:
         application_id = actions[chosen[0]]["application_id"]
-        st.button(f"Open case details for {application_id}", type="primary",
-                  on_click=open_case, args=(application_id,))
+        left_btn, right_btn, _ = st.columns([1.6, 1.4, 2])
+        left_btn.button(f"Open Case Workspace → Recommend ({application_id})",
+                        key="actions_open_recommend", type="primary",
+                        on_click=open_workspace_recommend, args=(application_id,))
+        right_btn.button(f"Open case details for {application_id}",
+                         key="actions_open_details",
+                         on_click=open_case, args=(application_id,))
+    else:
+        st.button("Go to Case Workspace → Recommend",
+                  key="actions_go_workspace",
+                  on_click=open_workspace_recommend,
+                  args=(actions[0]["application_id"],))
 
 
 def render_action_table(actions: list[dict], empty: str) -> None:
@@ -201,26 +231,30 @@ def render_action_table(actions: list[dict], empty: str) -> None:
 # --- B. application queue -----------------------------------------------------------
 
 
-def render_queue(db) -> None:
+def render_queue(db, user_id: int) -> None:
     st.title("Application Queue")
-    st.caption("One row per application. The issue shown is the most urgent one that "
+    st.caption("One row per assigned application. The issue shown is the most urgent one that "
                "matches the filters. Select a row to open its case.")
 
+    total = len(data.application_ids(db, user_id))
+    if total == 0:
+        st.info("No applications are assigned to you yet. Take a case from **My Cases**.")
+        return
+
     search_col, case_col, stage_col, priority_col, status_col = st.columns([1.2, 1.6, 1.3, 1, 1])
-    search = search_col.text_input("Search application ID", placeholder="e.g. APP031")
+    search = search_col.text_input("Search application ID", placeholder="e.g. APP024")
     use_case = case_col.selectbox("Use case", ["All"] + data.use_case_options())
     stage = stage_col.selectbox("Stage", ["All"] + data.stage_options())
     priority = priority_col.selectbox("Priority", ["All"] + data.PRIORITIES)
     issue_status = status_col.selectbox("Issue status", data.ISSUE_STATUS_CHOICES)
 
     rows = data.list_queue(
-        db, search=search,
+        db, user_id, search=search,
         use_case=None if use_case == "All" else use_case,
         stage=None if stage == "All" else stage,
         priority=None if priority == "All" else priority,
         issue_status=issue_status,
     )
-    total = db.execute("SELECT COUNT(*) FROM applications").fetchone()[0]
     st.markdown(f"**{len(rows)}** of {total} applications shown")
 
     if not rows:
@@ -254,15 +288,14 @@ def render_queue(db) -> None:
 # --- A. overview --------------------------------------------------------------------
 
 
-def render_overview(db) -> None:
+def render_overview(db, user_id: int) -> None:
     st.title("Overview")
-    st.caption("Live figures from the SQLite database. Open means open or awaiting "
-               "verification.")
-    overview = data.get_overview(db)
+    st.caption("Live figures from the SQLite database for your assigned cases. Open means open or "
+               "awaiting verification.")
+    overview = data.get_overview(db, user_id)
 
     if overview["total_applications"] == 0:
-        st.info("The database has no applications yet. Load the demo data with "
-                "`python -m src.seed`.")
+        st.info("No applications are assigned to you yet. Take a case from **My Cases**.")
         return
 
     columns = st.columns(4)

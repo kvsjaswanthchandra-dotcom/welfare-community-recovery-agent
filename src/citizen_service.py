@@ -159,6 +159,10 @@ def _field_label(field: str | None) -> str:
     return field.replace("_", " ").capitalize() if field else ""
 
 
+ISSUE_STATUS_TEXT = {"OPEN": "Open", "AWAITING_VERIFICATION": "Awaiting verification",
+                     "RESOLVED": "Resolved", "WAIVED": "Waived"}
+
+
 def _issue_view(i) -> dict:
     """One issue as a citizen may see it. Staff-only evidence is left out."""
     fixable = i["issue_code"] in CITIZEN_FIX_CODES
@@ -172,6 +176,7 @@ def _issue_view(i) -> dict:
         "how_to_fix": HOW_TO_FIX.get(i["issue_code"], "") if fixable else "",
         "citizen_action_needed": fixable,
         "status": i["status"],
+        "status_text": ISSUE_STATUS_TEXT.get(i["status"], i["status"].title()),
         "detected": i["detected_at"][:10],
         "resolved": i["resolved_at"][:10] if i["resolved_at"] else None,
     }

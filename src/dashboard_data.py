@@ -111,15 +111,52 @@ def _group(rows, key: str) -> dict[str, list]:
     return grouped
 
 
+def _user_role(db: sqlite3.Connection, user_id: int | None) -> str:
+    """Verify the user has a staff dashboard role in the database."""
+    from src.citizen_service import AccessDenied
+    if user_id is None:
+        raise AccessDenied("Authentication is required to view case data.")
+    row = db.execute("SELECT role FROM users WHERE user_id = ?", (user_id,)).fetchone()
+    if row is None or row["role"] not in ("CASE_WORKER", "SUPERVISOR"):
+        raise AccessDenied("Only case workers and supervisors can access case dashboards.")
+    return row["role"]
+
+
+def _assignee_map(db: sqlite3.Connection) -> dict[str, int | None]:
+    """application_id -> assigned case_worker_id, matching case_service.assignee()."""
+    owners: dict[str, int | None] = {}
+    for row in db.execute(
+        "SELECT i.application_id, r.assigned_to_user_id FROM recovery_actions r "
+        "JOIN issues i USING (issue_id) "
+        "JOIN users u ON u.user_id = r.assigned_to_user_id AND u.role = 'CASE_WORKER' "
+        "ORDER BY r.action_id"
+    ):
+        owners.setdefault(row["application_id"], row["assigned_to_user_id"])
+    for row in db.execute("SELECT application_id, case_worker_id FROM case_assignments"):
+        owners[row["application_id"]] = row["case_worker_id"]
+    return owners
+
+
+def _visible_applications(db: sqlite3.Connection, user_id: int) -> tuple[str, set[str] | None]:
+    """Return (role, allowed_application_ids). None means global Supervisor visibility."""
+    role = _user_role(db, user_id)
+    if role == "SUPERVISOR":
+        return role, None
+    owners = _assignee_map(db)
+    return role, {app_id for app_id, owner in owners.items() if owner == user_id}
+
+
 # --- C. case details ----------------------------------------------------------------
 
 
-def application_ids(db: sqlite3.Connection) -> list[str]:
-    return [r[0] for r in db.execute("SELECT application_id FROM applications ORDER BY 1")]
+def application_ids(db: sqlite3.Connection, user_id: int) -> list[str]:
+    _, allowed = _visible_applications(db, user_id)
+    ids = [r[0] for r in db.execute("SELECT application_id FROM applications ORDER BY 1")]
+    return ids if allowed is None else [app_id for app_id in ids if app_id in allowed]
 
 
-def get_case(db: sqlite3.Connection, application_id: str) -> dict | None:
-    """Everything the Case Details page shows for one application, or None."""
+def _load_case(db: sqlite3.Connection, application_id: str) -> dict | None:
+    """Assemble case details without auth checks; callers must authorize first."""
     app = db.execute(
         "SELECT a.*, p.name, p.mobile, p.district, p.locality FROM applications a "
         "JOIN applicants p USING (applicant_id) WHERE a.application_id = ?",
@@ -211,6 +248,15 @@ def get_case(db: sqlite3.Connection, application_id: str) -> dict | None:
     }
 
 
+def get_case(db: sqlite3.Connection, application_id: str, user_id: int) -> dict | None:
+    """Everything the Case Details page shows for one application, scoped by role."""
+    from src.citizen_service import AccessDenied
+    role, allowed = _visible_applications(db, user_id)
+    if role == "CASE_WORKER" and application_id not in allowed:
+        raise AccessDenied("You can only view cases assigned to you.")
+    return _load_case(db, application_id)
+
+
 _ACTION_SQL = (
     "SELECT r.*, i.application_id, i.issue_code, i.priority, i.owner AS issue_owner, "
     "i.status AS issue_status, u.display_name AS assigned_to FROM recovery_actions r "
@@ -221,16 +267,20 @@ PROGRESS_CHOICES = ["All", "Not completed", "Completed"]
 
 def list_actions(
     db: sqlite3.Connection,
+    user_id: int,
     search: str = "",
     approval_status: str | None = None,
     action_type: str | None = None,
     priority: str | None = None,
     progress: str = "All",
 ) -> list[dict]:
-    """Every recovery action, most urgent first. Filters that are None are not applied."""
+    """Recovery actions visible to this staff member, most urgent first."""
+    _, allowed = _visible_applications(db, user_id)
     needle = search.strip().casefold()
     rows = []
     for r in db.execute(_ACTION_SQL + " ORDER BY i.priority, i.application_id, r.action_id"):
+        if allowed is not None and r["application_id"] not in allowed:
+            continue
         if needle and needle not in r["application_id"].casefold():
             continue
         if approval_status and r["approval_status"] != approval_status:
@@ -247,9 +297,19 @@ def list_actions(
     return rows
 
 
-def action_type_options(db: sqlite3.Connection) -> list[str]:
-    return [r[0] for r in db.execute(
-        "SELECT DISTINCT action_type FROM recovery_actions ORDER BY 1")]
+def action_type_options(db: sqlite3.Connection, user_id: int) -> list[str]:
+    _, allowed = _visible_applications(db, user_id)
+    if allowed is None:
+        return [r[0] for r in db.execute(
+            "SELECT DISTINCT action_type FROM recovery_actions ORDER BY 1")]
+    if not allowed:
+        return []
+    return sorted({
+        r[0] for r in db.execute(
+            "SELECT r.action_type, i.application_id FROM recovery_actions r "
+            "JOIN issues i USING (issue_id)"
+        ) if r[1] in allowed
+    })
 
 
 def _action_row(r) -> dict:
@@ -270,18 +330,20 @@ def _action_row(r) -> dict:
 
 def list_queue(
     db: sqlite3.Connection,
+    user_id: int,
     search: str = "",
     use_case: str | None = None,
     stage: str | None = None,
     priority: str | None = None,
     issue_status: str = "Open",
 ) -> list[dict]:
-    """One row per application, most urgent first.
+    """One row per visible application, most urgent first.
 
     The issue filters decide which issues count. An application is listed if at least
     one issue matches, and the row shows the most urgent of the matching issues.
     With issue status "All" and no priority, applications without issues are listed too.
     """
+    _, allowed = _visible_applications(db, user_id)
     cases = use_case_map()
     events = _group(db.execute("SELECT * FROM stage_events").fetchall(), "application_id")
     issues = _group(db.execute("SELECT * FROM issues").fetchall(), "application_id")
@@ -291,6 +353,8 @@ def list_queue(
     rows = []
     for app in db.execute("SELECT * FROM applications ORDER BY application_id"):
         app_id = app["application_id"]
+        if allowed is not None and app_id not in allowed:
+            continue
         label = cases.get(app_id, NOT_IN_DEMO_SET)
         history = events.get(app_id, [])
         current = current_stage_events(history)
@@ -333,51 +397,54 @@ def list_queue(
 # --- A. overview --------------------------------------------------------------------
 
 
-def get_overview(db: sqlite3.Connection) -> dict:
-    marks = ",".join("?" for _ in OPEN_STATUSES)
-
-    def count(sql: str, *args) -> int:
-        return db.execute(sql, args).fetchone()[0]
-
+def get_overview(db: sqlite3.Connection, user_id: int) -> dict:
+    _, allowed = _visible_applications(db, user_id)
     cases = use_case_map()
     issues_by_app = _group(
-        db.execute("SELECT application_id, status FROM issues").fetchall(), "application_id")
+        db.execute("SELECT application_id, issue_code, priority, status FROM issues").fetchall(),
+        "application_id",
+    )
     per_case: dict[str, dict] = {}
+    by_priority = {p: 0 for p in PRIORITIES}
+    code_counts: dict[str, dict] = {}
+    total_apps = open_issues = resolved_issues = 0
+    overdue_apps: set[str] = set()
+
     for row in db.execute("SELECT application_id FROM applications"):
         app_id = row["application_id"]
+        if allowed is not None and app_id not in allowed:
+            continue
+        total_apps += 1
         label = cases.get(app_id, NOT_IN_DEMO_SET)
         entry = per_case.setdefault(
             label, {"use_case": label, "applications": 0, "open_issues": 0, "resolved_issues": 0})
         entry["applications"] += 1
         for issue in issues_by_app.get(app_id, []):
-            if issue["status"] in OPEN_STATUSES:
+            status = issue["status"]
+            if status in OPEN_STATUSES:
+                open_issues += 1
                 entry["open_issues"] += 1
-            elif issue["status"] == "RESOLVED":
+                by_priority[issue["priority"]] = by_priority.get(issue["priority"], 0) + 1
+                if issue["issue_code"] == "WF_STAGE_OVERDUE":
+                    overdue_apps.add(app_id)
+                bucket = code_counts.setdefault(
+                    issue["issue_code"],
+                    {"code": issue["issue_code"], "issue": issue_title(issue["issue_code"]),
+                     "priority": issue["priority"], "open_issues": 0},
+                )
+                if issue["priority"] < bucket["priority"]:
+                    bucket["priority"] = issue["priority"]
+                bucket["open_issues"] += 1
+            elif status == "RESOLVED":
+                resolved_issues += 1
                 entry["resolved_issues"] += 1
 
-    by_priority = {p: 0 for p in PRIORITIES}
-    for row in db.execute(
-            f"SELECT priority, COUNT(*) AS n FROM issues WHERE status IN ({marks}) "
-            "GROUP BY priority", OPEN_STATUSES):
-        by_priority[row["priority"]] = row["n"]
-
-    by_code = [
-        {"code": r["issue_code"], "issue": issue_title(r["issue_code"]),
-         "priority": r["priority"], "open_issues": r["n"]}
-        for r in db.execute(
-            f"SELECT issue_code, MIN(priority) AS priority, COUNT(*) AS n FROM issues "
-            f"WHERE status IN ({marks}) GROUP BY issue_code ORDER BY priority, n DESC",
-            OPEN_STATUSES)
-    ]
-
+    by_code = sorted(code_counts.values(), key=lambda r: (r["priority"], -r["open_issues"]))
     return {
-        "total_applications": count("SELECT COUNT(*) FROM applications"),
-        "open_issues": count(f"SELECT COUNT(*) FROM issues WHERE status IN ({marks})",
-                             *OPEN_STATUSES),
-        "resolved_issues": count("SELECT COUNT(*) FROM issues WHERE status = 'RESOLVED'"),
-        "overdue_applications": count(
-            "SELECT COUNT(DISTINCT application_id) FROM issues "
-            f"WHERE issue_code = 'WF_STAGE_OVERDUE' AND status IN ({marks})", *OPEN_STATUSES),
+        "total_applications": total_apps,
+        "open_issues": open_issues,
+        "resolved_issues": resolved_issues,
+        "overdue_applications": len(overdue_apps),
         "by_use_case": sorted(per_case.values(), key=lambda e: e["use_case"]),
         "by_priority": by_priority,
         "by_code": by_code,

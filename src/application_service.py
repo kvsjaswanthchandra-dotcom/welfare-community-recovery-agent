@@ -262,6 +262,13 @@ def validate_draft(db: sqlite3.Connection, user_id: int, draft_id: str) -> dict:
             errors.append(f"{rule.label}: enter the issue date.")
     if missing:
         errors.append("Upload all required documents: " + ", ".join(missing) + ".")
+    # The immediate document scan: definite problems block, uncertain ones go to a case worker.
+    from src import document_verification
+    gate = document_verification.draft_gate(db, user_id, draft_id)
+    errors += [f"Document problem. {b}" for b in gate["blocked"]]
+    if gate["pending"]:
+        warnings.append("These documents need a case worker's manual review: " + ", ".join(gate["pending"])
+                        + ". You can submit; the application cannot be approved until they are reviewed.")
 
     # Application details may differ from the profile. Say so, but do not block or edit.
     try:
@@ -348,6 +355,8 @@ def submit_draft(db: sqlite3.Connection, user_id: int, draft_id: str) -> str:
                    "snapshot_json, eligibility_check_id, submitted_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
                    (application_id, user_id, scheme_id, scheme.version, json.dumps(snapshot),
                     check["check_id"] if check else None, now))
+        from src import document_verification
+        document_verification.link_to_application(db, user_id, draft_id, application_id, now)
         db.execute("UPDATE application_drafts SET status = 'SUBMITTED', submitted_application_id = ?, "
                    "updated_at = ? WHERE draft_id = ?", (application_id, now, draft_id))
         db.execute("INSERT INTO audit_log (user_id, application_id, event_type, details, created_at) "

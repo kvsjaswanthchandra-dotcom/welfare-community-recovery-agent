@@ -282,6 +282,59 @@ CREATE TABLE IF NOT EXISTS correction_responses (
     submitted_at        TEXT NOT NULL
 );
 """),
+    (9, "citizen_document_checks", """
+-- A citizen's own pre-submission check of one uploaded file: Python validation, OCR text and
+-- an optional AI reading. Suggestions only; a case worker still verifies after submission.
+CREATE TABLE IF NOT EXISTS citizen_document_checks (
+    check_id       INTEGER PRIMARY KEY,
+    file_id        INTEGER NOT NULL REFERENCES uploaded_files(file_id),
+    user_id        INTEGER NOT NULL REFERENCES users(user_id),
+    draft_id       TEXT REFERENCES application_drafts(draft_id),
+    scheme_id      TEXT NOT NULL,
+    required_type  TEXT NOT NULL,
+    python_json    TEXT NOT NULL,
+    ocr_status     TEXT NOT NULL CHECK (ocr_status IN ('DONE', 'NO_TEXT', 'UNAVAILABLE', 'FAILED')),
+    ocr_engine     TEXT,
+    ocr_method     TEXT,
+    ocr_text       TEXT,
+    ocr_confidence REAL,
+    extracted_json TEXT NOT NULL,
+    ai_status      TEXT NOT NULL
+        CHECK (ai_status IN ('NOT_RUN', 'NOT_CONNECTED', 'OK', 'INVALID_OUTPUT', 'ERROR')),
+    ai_call_id     INTEGER REFERENCES ai_calls(ai_call_id),
+    ai_json        TEXT,
+    created_at     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_citizen_doc_checks_file ON citizen_document_checks(file_id);
+"""),
+    (10, "document_reviews", """
+-- The outcome of the immediate document scan, and the case worker's decision on it.
+-- One row per uploaded file. Python sets auto_outcome; only a case worker sets
+-- ACCEPTED, REJECTED or REPLACEMENT_REQUESTED, always with a reason.
+CREATE TABLE IF NOT EXISTS document_reviews (
+    review_id          INTEGER PRIMARY KEY,
+    file_id            INTEGER NOT NULL UNIQUE REFERENCES uploaded_files(file_id),
+    owner_user_id      INTEGER NOT NULL REFERENCES users(user_id),
+    draft_id           TEXT REFERENCES application_drafts(draft_id),
+    application_id     TEXT REFERENCES applications(application_id),
+    scheme_id          TEXT NOT NULL,
+    required_type      TEXT NOT NULL,
+    check_id           INTEGER REFERENCES citizen_document_checks(check_id),
+    auto_outcome       TEXT NOT NULL CHECK (auto_outcome IN ('PASSED', 'PROBLEM', 'REVIEW')),
+    status             TEXT NOT NULL CHECK (status IN ('CHECKS_PASSED', 'BLOCKED', 'PENDING_CASE_WORKER_REVIEW',
+                                                       'ACCEPTED', 'REJECTED', 'REPLACEMENT_REQUESTED', 'SUPERSEDED')),
+    detected_kind      TEXT,
+    reasons_json       TEXT NOT NULL,
+    extracted_json     TEXT NOT NULL,
+    decided_by_user_id INTEGER REFERENCES users(user_id),
+    decision_reason    TEXT,
+    decided_at         TEXT,
+    created_at         TEXT NOT NULL,
+    updated_at         TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_document_reviews_status ON document_reviews(status);
+CREATE INDEX IF NOT EXISTS idx_document_reviews_application ON document_reviews(application_id);
+"""),
 ]
 
 LATEST_VERSION = MIGRATIONS[-1][0]

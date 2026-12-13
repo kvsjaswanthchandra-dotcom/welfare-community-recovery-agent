@@ -37,11 +37,16 @@ def no_ai_key(monkeypatch):
     monkeypatch.setattr(ai_service, "_secret", lambda name: None)
 
 
-def test_top_navigation_has_the_eight_pages_and_no_sidebar_menu(seeded_file):
+def test_sidebar_holds_the_eight_pages_and_the_profile_summary_at_the_bottom(seeded_file):
     at, _ = new_portal(seeded_file)
     assert menu_pages(at) == NAV_ITEMS == list(PAGES) and len(NAV_ITEMS) == 8
-    assert not [b for b in at.sidebar.button if (b.key or '').startswith('nav_')]  # the sidebar holds the profile, not the menu
+    sidebar_nav = [b.label for b in at.sidebar.button if (b.key or '').startswith('nav_')]
+    assert sidebar_nav == NAV_ITEMS  # every page is in the left sidebar
+    keys = [b.key for b in at.sidebar.button]
+    assert keys[-2:] == ['sidebar_edit_profile', 'sign_out']  # Edit Profile and Sign Out come last
+    assert not [b for b in at.main.button if (b.key or '').startswith('nav_')]  # no duplicate top navigation
     assert any('My profile' in m.value for m in at.sidebar.markdown)
+    assert any('Welfare Application &amp; Recovery Agent' in m.value for m in at.main.markdown)
 
 
 def test_new_citizen_lands_on_complete_my_profile_and_every_page_still_opens(seeded_file):
@@ -194,7 +199,7 @@ def test_starting_an_application_creates_a_prefilled_draft_and_steps_through(see
     assert saved["form"]["common"]["annual_household_income"] == "150000"
     # scheme details, then documents
     next(b for b in at.button if b.label == "Save and continue").click().run()
-    assert not at.exception and "Missing" in text(at) and "stored but not read" in " ".join(i.value for i in at.info)
+    assert not at.exception and "Missing" in text(at) and "Each file is checked straight away" in " ".join(i.value for i in at.info)
 
 
 def test_draft_can_be_resumed_after_signing_in_again(seeded_file):

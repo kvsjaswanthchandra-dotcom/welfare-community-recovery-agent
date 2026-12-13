@@ -12,8 +12,10 @@ Security notes
     database cannot be used to sign in. Tokens expire, and sign-out revokes them.
   * Pages never trust a user_id from the screen. They get it from session_user_id().
 Session times use the real clock. Business records elsewhere use the demo date.
-Limitation: Streamlit keeps the token in the browser session only, so refreshing the
-page signs the citizen out. Persisting a session across refreshes is future work.
+The browser also carries the random token in a cookie (src/session_cookie.py), so a
+refresh restores the same server-side session. The role is still read from the
+database, never from the cookie.
+
 """
 
 import hashlib
@@ -227,6 +229,24 @@ def session_user_id(db: sqlite3.Connection, token: str | None,
         "AND u.role = ? AND c.is_active = 1",
         (_token_hash(token), _stamp(now or _now()), role)).fetchone()
     return row["user_id"] if row else None
+
+
+def session_identity(db: sqlite3.Connection, token: str | None,
+                     now: datetime | None = None) -> dict | None:
+    """The signed-in user and their database role for a token, or None.
+
+    Used to restore a cookie session before a portal has been chosen. The role
+    comes from the users table, so a cookie can never grant another role.
+    """
+    if not token:
+        return None
+    row = db.execute(
+        "SELECT s.user_id, u.role FROM user_sessions s JOIN users u USING (user_id) "
+        "JOIN user_credentials c USING (user_id) "
+        "WHERE s.session_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ? "
+        "AND c.is_active = 1",
+        (_token_hash(token), _stamp(now or _now()))).fetchone()
+    return {"user_id": row["user_id"], "role": row["role"]} if row else None
 
 
 def require_citizen(db: sqlite3.Connection, token: str | None) -> int:

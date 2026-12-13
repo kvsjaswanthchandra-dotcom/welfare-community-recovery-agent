@@ -10,6 +10,7 @@ src/dashboard_data.py; this file only adds what the other two roles need.
 """
 
 import sqlite3
+from datetime import datetime
 from pathlib import Path
 
 from pydantic import ValidationError
@@ -30,6 +31,9 @@ CONFIG_FILES = [SCHEME_RULES_PATH, SCHEMES_PATH, ISSUE_CATALOG_PATH, data.DELAY_
 DATASET_FILES = ["users", "applicants", "applications", "documents", "stage_events", "cases"]
 OVERDUE = "WF_STAGE_OVERDUE"
 UNEXPLAINED = "WF_STALL_UNEXPLAINED"
+# How many days an escalation may wait for a supervisor decision before Python flags it.
+# A project setting for the demo, not an official service standard.
+ESCALATION_RESPONSE_DAYS = 2
 
 
 def require_role(db: sqlite3.Connection, user_id: int, role: str) -> sqlite3.Row:
@@ -51,7 +55,7 @@ def list_users_by_role(db: sqlite3.Connection, role: str) -> list[dict]:
 
 def supervisor_overview(db: sqlite3.Connection, user_id: int) -> dict:
     require_role(db, user_id, SUPERVISOR)
-    overview = data.get_overview(db)
+    overview = data.get_overview(db, user_id)
     marks = ",".join("?" for _ in OPEN_STATUSES)
     overview["actions_pending_approval"] = db.execute(
         "SELECT COUNT(*) FROM recovery_actions r JOIN issues i USING (issue_id) "
@@ -62,7 +66,7 @@ def supervisor_overview(db: sqlite3.Connection, user_id: int) -> dict:
 
 def list_all_applications(db: sqlite3.Connection, user_id: int, **filters) -> list[dict]:
     require_role(db, user_id, SUPERVISOR)
-    return data.list_queue(db, issue_status="All", **filters)
+    return data.list_queue(db, user_id, issue_status="All", **filters)
 
 
 def overdue_cases(db: sqlite3.Connection, user_id: int) -> list[dict]:
@@ -90,7 +94,7 @@ def overdue_cases(db: sqlite3.Connection, user_id: int) -> list[dict]:
 
 
 def priority_one_cases(db: sqlite3.Connection, user_id: int) -> list[dict]:
-    """Open P1 issues. The database has no escalation record, so P1 is the nearest signal."""
+    """Open P1 issues, alongside any formal escalations sent by case workers."""
     require_role(db, user_id, SUPERVISOR)
     marks = ",".join("?" for _ in OPEN_STATUSES)
     return [{"application_id": r["application_id"], "issue": issue_title(r["issue_code"]),
@@ -99,6 +103,73 @@ def priority_one_cases(db: sqlite3.Connection, user_id: int) -> list[dict]:
             for r in db.execute(
                 f"SELECT * FROM issues WHERE priority = 'P1' AND status IN ({marks}) "
                 "ORDER BY application_id, issue_id", OPEN_STATUSES)]
+
+
+def escalation_cases(db: sqlite3.Connection, user_id: int) -> list[dict]:
+    """Escalations sent by case workers, including the supervisor's recorded decision."""
+    require_role(db, user_id, SUPERVISOR)
+    rows = db.execute(
+        "SELECT r.*, author.display_name AS submitted_by, cw.display_name AS case_worker, "
+        "d.decision, d.reason, d.decided_at, supervisor.display_name AS decided_by "
+        "FROM recommendations r "
+        "JOIN users author ON author.user_id = r.created_by_user_id "
+        "LEFT JOIN case_assignments ca ON ca.application_id = r.application_id "
+        "LEFT JOIN users cw ON cw.user_id = ca.case_worker_id "
+        "LEFT JOIN supervisor_decisions d ON d.rec_id = r.rec_id "
+        "LEFT JOIN users supervisor ON supervisor.user_id = d.supervisor_user_id "
+        "WHERE r.kind = 'ESCALATION' "
+        "ORDER BY CASE r.status WHEN 'SUBMITTED' THEN 0 ELSE 1 END, r.created_at DESC, r.rec_id DESC"
+    ).fetchall()
+    return [{
+        "rec_id": r["rec_id"], "application_id": r["application_id"],
+        "status": r["status"], "summary": r["summary"], "rationale": r["rationale"],
+        **_escalation_clock(r["created_at"], r["decided_at"] if r["status"] != "SUBMITTED" else None),
+        "submitted": r["created_at"][:10], "submitted_by": r["submitted_by"],
+        "case_worker": r["case_worker"] or "Unassigned",
+        "decision": r["decision"], "decision_reason": r["reason"],
+        "decided_by": r["decided_by"], "decided_at": (r["decided_at"] or "")[:16].replace("T", " "),
+    } for r in rows]
+
+
+def _escalation_clock(created_at: str, closed_at: str | None, now: datetime | None = None) -> dict:
+    """Days an escalation waited (or has waited so far) and whether it is past the response limit."""
+    end = datetime.fromisoformat(closed_at) if closed_at else (now or datetime.now())
+    days = max((end - datetime.fromisoformat(created_at)).days, 0)
+    return {"days_waiting": days,
+            "response_overdue": closed_at is None and days > ESCALATION_RESPONSE_DAYS}
+
+
+def escalation_tracker(db: sqlite3.Connection, user_id: int) -> dict:
+    """Everything the supervisor needs to follow escalations, from recorded data only.
+
+    "escalated" means a case worker sent an ESCALATION recommendation; nothing is called
+    escalated without that record. "needs_escalation" lists open P1 issues on applications
+    that have no waiting or approved escalation, so the supervisor can see the gap.
+    """
+    rows = escalation_cases(db, user_id)
+    waiting = [r for r in rows if r["status"] == "SUBMITTED"]
+    covered = {r["application_id"] for r in rows if r["status"] in ("SUBMITTED", "APPROVED")}
+    needs = [p for p in priority_one_cases(db, user_id) if p["application_id"] not in covered]
+    for p in needs:
+        p["case_worker"] = _case_worker_name(db, p["application_id"])
+    return {"escalations": rows,
+            "counts": {"waiting": len(waiting),
+                       "waiting_too_long": sum(r["response_overdue"] for r in waiting),
+                       "approved": sum(r["status"] == "APPROVED" for r in rows),
+                       "rejected": sum(r["status"] == "REJECTED" for r in rows),
+                       "returned": sum(r["status"] == "RETURNED" for r in rows),
+                       "withdrawn": sum(r["status"] == "WITHDRAWN" for r in rows)},
+            "needs_escalation": needs,
+            "response_days": ESCALATION_RESPONSE_DAYS}
+
+
+def _case_worker_name(db: sqlite3.Connection, application_id: str) -> str:
+    from src import case_service  # same "assigned worker" rule as the case worker pages
+    owner = case_service.assignee(db, application_id)
+    if owner is None:
+        return "Unassigned"
+    row = db.execute("SELECT display_name FROM users WHERE user_id = ?", (owner,)).fetchone()
+    return row[0] if row else "Unassigned"
 
 
 def workload(db: sqlite3.Connection, user_id: int) -> dict:

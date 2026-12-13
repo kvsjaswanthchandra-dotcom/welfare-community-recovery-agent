@@ -83,14 +83,16 @@ Seeding (safe to repeat; it only adds what is missing and never deletes or dupli
 If the database already holds data and new tables are pending, run
 `.\venv\Scripts\python.exe -m src.migrate --apply` first (it backs up and compares every row).
 
-## Claude AI (optional)
+## AI (optional: Gemini, Anthropic or local Ollama)
 
-Without a key the app works fully and AI buttons say "AI not connected". To switch AI on:
+Without a key the app works fully and AI buttons say "AI not connected". To switch AI on (details in
+[docs/AI_SETUP.md](docs/AI_SETUP.md)):
 
-1. Copy `.streamlit/secrets.toml.example` to `.streamlit/secrets.toml` (git-ignored) and paste your key, **or** set the
-   environment variable in PowerShell before starting the app: `$env:ANTHROPIC_API_KEY = "sk-ant-..."`.
-2. Optional: set `ANTHROPIC_MODEL` the same way (default `claude-opus-5-5`).
-3. Restart the app and open **Supervisor → AI and OCR Status**. It shows Connected/Not connected, the model and every recorded AI call. The key is never displayed.
+1. Copy `.streamlit/secrets.toml.example` to `.streamlit/secrets.toml` (git-ignored) and set `AI_PROVIDER = "gemini"` and
+   `GEMINI_API_KEY`, **or** set the same names as environment variables. Anthropic (`ANTHROPIC_API_KEY`) and a local
+   Ollama model are also supported. An environment variable overrides the secrets file.
+2. Check the connection with one small real call: `.\venv\Scripts\python.exe -m src.ai_check` (the key is never printed).
+3. Restart the app and open **Supervisor → AI and OCR Status**. It shows Connected/Not connected, the provider, the model and every recorded AI call.
 
 What AI does (it only suggests; a person decides, and Python rules, OCR and AI results are always shown separately):
 Citizen: explains eligibility, document problems and the next step. Case Worker: reads a document, reviews OCR text for

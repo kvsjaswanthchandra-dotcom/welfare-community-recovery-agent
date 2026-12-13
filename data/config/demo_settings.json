@@ -1,4 +1,5 @@
 {
   "notice": "Demo clock. All sample dates are counted back from this day, so results never change.",
-  "demo_date": "2026-12-08"
+  "demo_date": "2026-12-08",
+  "sample_documents": true
 }

@@ -37,6 +37,14 @@ message to the citizen (a draft is invisible to the citizen until a case worker 
 recommendations (recovery plan, escalation, application outcome) to the supervisor. AI help is optional and every
 AI draft must be edited and saved by a person.
 
+## Document Reviews (Case Worker)
+Citizen uploads are checked as soon as they are uploaded (`src/document_verification.py`, see CITIZEN_PORTAL.md).
+Documents the check could not decide arrive on **Document Reviews** after the application is submitted. The case
+worker sees the original file, the OCR text, the fields read, the Python reasons, the AI suggestion and the audit
+history, and records Accept, Reject or Request replacement with a reason of at least 10 characters. Only the case
+worker assigned to the application can open or decide a review. An application cannot be approved while a document
+review is pending or a document is rejected.
+
 ## Supervisor
 Pending Reviews → Evidence Review (proposal, Python issues, findings by source and review state, notes,
 messages already sent, similar cases, optional AI briefing) → Approve / Reject / Return, each with a written reason

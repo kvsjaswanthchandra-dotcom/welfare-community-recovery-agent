@@ -67,7 +67,9 @@ def seed(connection: sqlite3.Connection) -> int:
             if case["earlier_check_date"]:
                 earlier = date.fromisoformat(case["earlier_check_date"])
                 sync_issues(connection, application_id, earlier, worker)
-            sync_issues(connection, application_id, DEMO_DATE, worker)
+            # The sample history already contains the case worker's check of each fix.
+            sync_issues(connection, application_id, DEMO_DATE, worker,
+                        assume_verified=bool(case["earlier_check_date"]))
             if case["earlier_check_date"]:
                 # In the sample history, a case worker approved the actions that were done.
                 reviewed_at = datetime(earlier.year, earlier.month, earlier.day, 19).isoformat()

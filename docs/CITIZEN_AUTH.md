@@ -24,11 +24,13 @@ Created by `python -m src.migrate --apply` and by `python -m src.seed`. Both onl
 - Sign up: full name, email or 10-digit mobile, password (8+ characters, a letter and a number). A citizen ID (CIT076, CIT077, ...) is generated.
 - Passwords: scrypt with a random salt per password. Never stored or logged in plaintext.
 - Five wrong passwords lock an account for 15 minutes. Wrong and unknown logins give the same message.
-- Sessions: a random token is kept in the browser session. The database stores only its hash. Sessions expire after 8 hours, and Sign out revokes them. Every page asks the database who the citizen is on each run.
+- Sessions: a random token is kept in the browser session and in a `welfare_session` cookie. The database stores only its hash. Sessions expire after 8 hours, and Sign out revokes them and expires the cookie. Refreshing the page restores the same server-side session. Every page asks the database who the citizen is on each run; the cookie never carries a role.
 
-## Known limitation
+## Session persistence
 
-Streamlit keeps the token in the browser session only. **Refreshing the page signs the citizen out.** Keeping a session across refreshes needs a cookie, which is future work.
+The cookie holds only the random token, written by `src/session_cookie.py`. On load, `app.py` validates that token against `user_sessions` and reads the role from the `users` table before opening a portal. An expired, revoked, or forged token is rejected and the cookie is removed.
+
+The cookie is not `HttpOnly` because Streamlit can only read cookies, not set them, so a small component writes it in JavaScript. It is `SameSite=Lax` and scoped to `path=/`; add `Secure` before serving over HTTPS.
 
 ## Database safety
 

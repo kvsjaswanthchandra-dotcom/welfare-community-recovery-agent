@@ -106,7 +106,7 @@ def test_validation_lists_required_fields_and_missing_documents(db):
     result = apps.validate_draft(db, a["user_id"], d["draft_id"])
     text = " ".join(result["errors"])
     assert "Annual household income (INR) is required" in text and "Is the land owned or leased is required" in text
-    assert set(result["missing_documents"]) == {"Identity / name proof", "Income proof", "Land or cultivation record"}
+    assert set(result["missing_documents"]) == {"Identity / name proof", "Income proof", "Land ownership or cultivation evidence"}
 
 
 def test_validation_rules_for_values_and_documents(db):
@@ -159,7 +159,10 @@ def test_submission_saves_everything_in_one_go(db):
     files = db.execute("SELECT application_id, document_id FROM uploaded_files WHERE status='UPLOADED'").fetchall()
     assert len(files) == 3 and all(f["application_id"] == app_id and f["document_id"] for f in files)
     assert db.execute("SELECT status, submitted_application_id FROM application_drafts").fetchone()[:] == ("SUBMITTED", app_id)
-    assert db.execute("SELECT event_type FROM audit_log WHERE application_id = ?", (app_id,)).fetchone()[0] == "CITIZEN_APPLICATION_SUBMITTED"
+    events = [r[0] for r in db.execute("SELECT event_type FROM audit_log WHERE application_id = ? ORDER BY audit_id", (app_id,))]
+    assert "CITIZEN_APPLICATION_SUBMITTED" in events
+    # Files saved without the immediate scan are never silently accepted: they go to a case worker.
+    assert "DOCUMENTS_PENDING_CASE_WORKER_REVIEW" in events
     details = apps.submitted_details(db, a["user_id"], app_id)
     assert details["eligibility_screening"]["outcome"] == eligibility.PRELIMINARY_SATISFIED
     assert details["scheme"]["version"] == "1.2" and "typed by the citizen" in details["note"]

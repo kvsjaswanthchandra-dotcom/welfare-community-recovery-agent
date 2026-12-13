@@ -29,3 +29,15 @@ def isolated_uploads(tmp_path, monkeypatch):
     """Uploaded files in tests go to a temporary folder, never to data/uploads."""
     from src import upload_service
     monkeypatch.setattr(upload_service, "UPLOAD_ROOT", tmp_path / "uploads")
+
+
+@pytest.fixture(autouse=True)
+def no_live_ai_settings(monkeypatch):
+    """Tests never use a real AI key or provider choice from this computer's environment."""
+    for name in ("AI_PROVIDER", "GEMINI_API_KEY", "GOOGLE_API_KEY", "GEMINI_MODEL",
+                 "OLLAMA_HOST", "OLLAMA_MODEL"):
+        monkeypatch.delenv(name, raising=False)
+    # Nor the real .streamlit/secrets.toml: tests read settings from environment variables only.
+    import os
+    from src import ai_service
+    monkeypatch.setattr(ai_service, "_secret", lambda name: os.environ.get(name) or None)

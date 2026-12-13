@@ -1,14 +1,17 @@
-"""The one place that talks to Claude. Pages call these functions and never the API.
+"""The one place that talks to an AI model. Pages call these functions and never the API.
 
 What AI does here: explain a result Python has already calculated, and answer questions
 using only the configured scheme information. What AI never does here: decide eligibility,
 change a result, approve or reject anything, or write to an application.
 
-Connection
-  The key is read from the ANTHROPIC_API_KEY environment variable or from Streamlit
-  secrets (.streamlit/secrets.toml). It is never written in code. With no key the service
-  reports "not connected" and makes no call: nothing is invented in its place.
-  ANTHROPIC_MODEL (environment or secrets) can override the default model.
+Connection (settings come from environment variables or .streamlit/secrets.toml, never code)
+  AI_PROVIDER     gemini | anthropic | ollama. If unset, the provider whose key is present is
+                  used (Gemini first, then Anthropic). Ollama is used only when chosen.
+  gemini          GEMINI_API_KEY (or GOOGLE_API_KEY) from Google AI Studio; GEMINI_MODEL.
+  anthropic       ANTHROPIC_API_KEY; ANTHROPIC_MODEL.
+  ollama          a local Ollama server, no key; OLLAMA_HOST, OLLAMA_MODEL.
+  With nothing configured the service reports "not connected" and makes no call: nothing is
+  invented in its place. Every provider goes through the same validation and logging.
 
 Tasks (all optional; each only suggests, a person decides)
   Citizen:     explain eligibility, document problems and next steps, summarise progress.
@@ -36,9 +39,17 @@ from datetime import datetime
 import anthropic
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
+from src import ai_providers
 from src.schemes import load_scheme_config
 
 DEFAULT_MODEL = "claude-opus-5-5"
+PROVIDERS = ("gemini", "anthropic", "ollama")
+PROVIDER_LABEL = {"gemini": "Google Gemini", "anthropic": "Anthropic Claude", "ollama": "Ollama (local)"}
+# A moving alias, so the app keeps working when Google retires a version. Flash-Lite answers in about
+# a second on the free tier; the larger Flash alias often timed out or returned 503 (overloaded).
+# Set GEMINI_MODEL to pin another model.
+DEFAULT_MODELS = {"anthropic": DEFAULT_MODEL, "gemini": "gemini-flash-lite-latest", "ollama": "llama3.2"}
+MODEL_SETTING = {"anthropic": "ANTHROPIC_MODEL", "gemini": "GEMINI_MODEL", "ollama": "OLLAMA_MODEL"}
 MAX_TOKENS = 8000
 REQUEST_TIMEOUT_SECONDS = 90.0
 EXPLAIN, ANSWER = "ELIGIBILITY_EXPLANATION", "SCHEME_QUESTION"
@@ -64,16 +75,49 @@ def _secret(name: str) -> str | None:
         return None
 
 
+def _gemini_key() -> str | None:
+    return _secret("GEMINI_API_KEY") or _secret("GOOGLE_API_KEY")
+
+
+def get_provider() -> str | None:
+    """The configured provider, or None when nothing is set up."""
+    chosen = (_secret("AI_PROVIDER") or "").strip().lower()
+    if chosen in PROVIDERS:
+        return chosen
+    if _gemini_key():
+        return "gemini"
+    if _secret("ANTHROPIC_API_KEY"):
+        return "anthropic"
+    return None
+
+
 def get_api_key() -> str | None:
-    return _secret("ANTHROPIC_API_KEY")
+    """The key for the configured provider ("local" for Ollama, which needs none)."""
+    provider = get_provider()
+    if provider == "gemini":
+        return _gemini_key()
+    if provider == "anthropic":
+        return _secret("ANTHROPIC_API_KEY")
+    if provider == "ollama":
+        return "local"
+    return None
 
 
 def get_model() -> str:
-    return _secret("ANTHROPIC_MODEL") or DEFAULT_MODEL
+    provider = get_provider() or "anthropic"
+    return _secret(MODEL_SETTING[provider]) or DEFAULT_MODELS[provider]
 
 
 def is_connected() -> bool:
     return bool(get_api_key())
+
+
+def _make_client(provider: str, key: str):
+    if provider == "gemini":
+        return ai_providers.GeminiClient(key, timeout=REQUEST_TIMEOUT_SECONDS)
+    if provider == "ollama":
+        return ai_providers.OllamaClient(_secret("OLLAMA_HOST") or ai_providers.DEFAULT_OLLAMA_HOST)
+    return anthropic.Anthropic(api_key=key, timeout=REQUEST_TIMEOUT_SECONDS, max_retries=2)
 
 
 # --- what the model must return -----------------------------------------------------
@@ -106,7 +150,7 @@ class Answer(BaseModel):
 
 
 EXPLAIN_SYSTEM = """You explain the result of a fictional welfare-scheme eligibility screening to a citizen in simple, kind, plain English (short sentences, no jargon).
-The screening was calculated by software and is final for this purpose. You do NOT decide, recalculate, soften or change any result. You only explain it.
+The screening was calculated by software. You do NOT decide, recalculate, soften or change any result. You only explain it. It is a preliminary screening, not a final decision: never call it final.
 Rules:
 - Use only the facts in the JSON you are given. Do not invent rules, deadlines, amounts, benefits, documents or legal advice.
 - Never say the citizen is approved, rejected, entitled or will receive anything. The screening is preliminary and a person reviews every application.
@@ -155,15 +199,20 @@ def _log(db: sqlite3.Connection, user_id: int | None, purpose: str, model: str, 
 
 
 def _call_claude(client, model: str, system: str, user_content: str):
-    return client.messages.create(
-        model=model, max_tokens=MAX_TOKENS, system=system,
-        output_config={"effort": "low"},
-        messages=[{"role": "user", "content": user_content}])
+    messages = [{"role": "user", "content": user_content}]
+    try:
+        return client.messages.create(model=model, max_tokens=MAX_TOKENS, system=system,
+                                      output_config={"effort": "low"}, messages=messages)
+    except anthropic.BadRequestError as problem:
+        # A model that does not accept the optional effort setting: repeat once without it.
+        if "effort" not in str(problem).lower() and "output_config" not in str(problem).lower():
+            raise
+        return client.messages.create(model=model, max_tokens=MAX_TOKENS, system=system, messages=messages)
 
 
 def _run(db: sqlite3.Connection, user_id: int, purpose: str, system: str, payload: dict,
          validate, client=None, content=None, application_id: str | None = None) -> AIResult:
-    """Call Claude once, validate the reply, log it. Never raises for API problems.
+    """Call the configured AI provider once, validate the reply, log it. Never raises for API problems.
 
     `payload` is what gets logged (never image bytes). `content` is what is sent: a string or a
     list of content blocks. By default the payload itself is sent as JSON text.
@@ -174,7 +223,7 @@ def _run(db: sqlite3.Connection, user_id: int, purpose: str, system: str, payloa
         if not key:
             return AIResult(status="NOT_CONNECTED", result=None, message=NOT_CONNECTED_TEXT,
                             call_id=None, model=None, created_at=None, usage=None)
-        client = anthropic.Anthropic(api_key=key, timeout=REQUEST_TIMEOUT_SECONDS, max_retries=2)
+        client = _make_client(get_provider(), key)
 
     status, result, message, usage, request_id = OK, None, "", None, None
     try:
@@ -193,6 +242,8 @@ def _run(db: sqlite3.Connection, user_id: int, purpose: str, system: str, payloa
                 result = validate(_parse_json(text))
             except (ValueError, ValidationError) as problem:
                 status, message = INVALID, f"The AI reply did not pass validation and was not used. ({_brief(problem)})"
+    except ai_providers.ProviderError as problem:
+        status, message = ERROR, _provider_message(problem, model)
     except anthropic.AuthenticationError:
         status, message = ERROR, "The AI service rejected the API key."
     except anthropic.RateLimitError:
@@ -215,6 +266,21 @@ def _run(db: sqlite3.Connection, user_id: int, purpose: str, system: str, payloa
                             None if status == OK else message, application_id)
     return AIResult(status=status, result=result, message=message, call_id=call_id, model=model,
                     created_at=created, usage=usage)
+
+
+def _provider_message(problem: "ai_providers.ProviderError", model: str) -> str:
+    setting = MODEL_SETTING.get(get_provider() or "", "the model setting")
+    return {
+        "auth": "The AI service rejected the API key.",
+        "forbidden": "The AI service refused this key or project (for Gemini this can mean the free tier "
+                     "is not available for the project). Check the key in Google AI Studio.",
+        "rate_limit": "The AI service is busy or the free-tier limit was reached. Please try again later.",
+        "unavailable": "The AI model is overloaded right now (Google returned 503). Please try again in a minute.",
+        "timeout": "The AI service took too long to answer. Please try again.",
+        "connection": "Could not reach the AI service. Check the internet connection"
+                      + (" or that Ollama is running." if get_provider() == "ollama" else "."),
+        "not_found": f"The AI model '{model}' was not found. Check {setting}.",
+    }.get(problem.kind, f"The AI service returned an error ({problem.status_code}).")
 
 
 def _brief(problem: Exception) -> str:
@@ -370,7 +436,7 @@ def _no_forbidden(texts: list[str], pattern: re.Pattern, what: str) -> None:
 
 def inspect_document(db: sqlite3.Connection, user_id: int, application_id: str, data: bytes,
                      mime: str, required_type: str, client=None) -> AIResult:
-    """Ask Claude to read one document visually. The bytes are sent; only metadata is logged."""
+    """Ask the AI model to read one document visually. The bytes are sent; only metadata is logged."""
     if mime == "application/pdf":
         block = {"type": "document", "source": {"type": "base64", "media_type": mime,
                                                 "data": base64.b64encode(data).decode()}}
@@ -417,3 +483,137 @@ def draft_text(db: sqlite3.Connection, user_id: int, purpose: str, application_i
         return found.model_dump()
 
     return _run(db, user_id, purpose, system, payload, check, client, content=sent, application_id=application_id)
+
+
+# --- connection status and a real connectivity test ------------------------------------
+
+
+def key_source() -> str | None:
+    """Where the key comes from ("environment" or "secrets file"), never the key itself."""
+    provider = get_provider()
+    if provider == "ollama":
+        return "no key needed (local Ollama server)"
+    names = {"gemini": ("GEMINI_API_KEY", "GOOGLE_API_KEY"), "anthropic": ("ANTHROPIC_API_KEY",)}.get(provider, ())
+    for name in names:
+        if os.environ.get(name):
+            return f"environment variable {name}"
+    return "Streamlit secrets (.streamlit/secrets.toml)" if get_api_key() else None
+
+
+HOW_TO_CONNECT = ("To connect AI: copy .streamlit/secrets.toml.example to .streamlit/secrets.toml and set "
+                  "GEMINI_API_KEY (a free Google AI Studio key) or ANTHROPIC_API_KEY there, or set it as an "
+                  "environment variable, then restart the app. Keys are never stored in the code or in Git. "
+                  "See docs/AI_SETUP.md.")
+
+
+def connection_status(db: sqlite3.Connection | None = None) -> dict:
+    """What is truly known. "verified" is True only if a real call has succeeded and was logged."""
+    configured = is_connected()
+    last_ok = last_error = None
+    if db is not None:
+        try:
+            row = db.execute("SELECT created_at FROM ai_calls WHERE status = 'OK' ORDER BY ai_call_id DESC LIMIT 1").fetchone()
+            last_ok = row["created_at"] if row else None
+            row = db.execute("SELECT created_at, error_text FROM ai_calls WHERE status = 'ERROR' "
+                             "ORDER BY ai_call_id DESC LIMIT 1").fetchone()
+            last_error = f"{row['created_at']}: {row['error_text']}" if row else None
+        except sqlite3.Error:
+            pass
+    provider = get_provider()
+    if not configured:
+        label = "Not connected (no API key)"
+    elif last_ok:
+        label = "Key configured. A real call has succeeded"
+    else:
+        label = "Key configured, not yet verified by a successful call"
+    return {"configured": configured, "verified": bool(configured and last_ok), "label": label,
+            "key_source": key_source(), "model": get_model(), "last_success": last_ok,
+            "provider": provider, "provider_label": PROVIDER_LABEL.get(provider, "None"),
+            "last_error": last_error, "how_to_connect": None if configured else HOW_TO_CONNECT}
+
+
+def test_connection(db: sqlite3.Connection, user_id: int | None = None, client=None) -> AIResult:
+    """Make one tiny REAL call and log it. A success here is the only proof that live AI works."""
+    class _Pong(BaseModel):
+        model_config = ConfigDict(extra="ignore")
+        ok: bool
+
+    return _run(db, user_id, "CONNECTION_TEST",
+                'Reply with ONLY this JSON and nothing else: {"ok": true}',
+                {"task": "connection_test"}, lambda raw: _Pong.model_validate(raw).model_dump(),
+                client, content="Connection test. Reply with the JSON object.")
+
+
+# --- document analysis for citizens (suggestions only) -------------------------------------
+
+DOC_ANALYSIS = "CITIZEN_DOCUMENT_ANALYSIS"
+OWNERSHIP_WORDS = re.compile(r"legal(ly)?\s+own|ownership\s+(is\s+)?(confirmed|proven|proved|established|verified)|"
+                             r"rightful\s+owner|clear\s+title|valid\s+title|(is|are)\s+(eligible|ineligible)", re.I)
+
+DOC_ANALYSIS_SYSTEM = f"""You help a citizen and then a case worker understand ONE uploaded document for a fictional welfare-scheme application. You receive the document image or PDF (if available), text a machine (OCR) read from it, the expected document category, what the citizen declared, and checks Python already ran.
+Your job: say whether the document APPEARS to be the expected kind, list the fields you can read, compare them with what the citizen declared and with the scheme's configured requirement, and point out possible mismatches, missing information and unclear text. OCR can be wrong, so say when a difference may be a misreading.
+You only suggest. A person verifies. You must NOT say or imply that anything is genuine, authentic, forged, fake, tampered or fraudulent. You must NOT say who legally owns land or anything, or that a record is valid or verified. You must NOT approve, reject, or say the citizen is or is not eligible.
+{_SHARED}
+Reply shape: {{"category_assessment": "APPEARS_TO_MATCH" | "APPEARS_DIFFERENT" | "UNCLEAR", "category_explanation": "<one or two sentences>", "extracted_fields": [{{"field": "<short name>", "value": "<as written>"}}], "comparisons": [{{"field": "<short name>", "declared": "<text or null>", "found": "<text or null>", "assessment": "CONSISTENT" | "POSSIBLE_MISMATCH" | "NOT_FOUND" | "UNCLEAR", "note": "<one sentence>"}}], "missing_information": ["..."], "unclear_text": ["..."], "explanation": "<2-4 plain sentences for the citizen>", "suggested_action": "NO_ACTION_SUGGESTED" | "CONSIDER_REPLACING" | "HUMAN_VERIFICATION_RECOMMENDED"}}"""
+
+
+class _Field(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    field: str = Field(max_length=60)
+    value: str = Field(max_length=200)
+
+
+class _Comparison(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    field: str = Field(max_length=60)
+    declared: str | None = Field(default=None, max_length=200)
+    found: str | None = Field(default=None, max_length=200)
+    assessment: Literal["CONSISTENT", "POSSIBLE_MISMATCH", "NOT_FOUND", "UNCLEAR"]
+    note: str = Field(default="", max_length=300)
+
+
+class DocumentAnalysis(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    category_assessment: Literal["APPEARS_TO_MATCH", "APPEARS_DIFFERENT", "UNCLEAR"]
+    category_explanation: str = Field(max_length=400)
+    extracted_fields: list[_Field] = Field(default_factory=list, max_length=15)
+    comparisons: list[_Comparison] = Field(default_factory=list, max_length=15)
+    missing_information: list[str] = Field(default_factory=list, max_length=10)
+    unclear_text: list[str] = Field(default_factory=list, max_length=10)
+    explanation: str = Field(min_length=1, max_length=900)
+    suggested_action: Literal["NO_ACTION_SUGGESTED", "CONSIDER_REPLACING", "HUMAN_VERIFICATION_RECOMMENDED"]
+
+
+def _doc_strings(a: DocumentAnalysis) -> list[str]:
+    out = [a.category_explanation, a.explanation, *a.missing_information, *a.unclear_text]
+    for c in a.comparisons:
+        out += [c.note, c.found or "", c.declared or ""]
+    out += [f.field + " " + f.value for f in a.extracted_fields]
+    return out
+
+
+def analyse_document_content(db: sqlite3.Connection, user_id: int, application_id: str | None, facts: dict,
+                             data: bytes | None, mime: str | None, client=None) -> AIResult:
+    """The AI model reads the document (image or PDF, when bytes are given) together with the OCR text
+    and the declared facts. Only metadata is logged; bytes and OCR text are not stored in ai_calls."""
+    blocks = []
+    if data and mime:
+        kind = "document" if mime == "application/pdf" else "image"
+        blocks.append({"type": kind, "source": {"type": "base64", "media_type": mime,
+                                                 "data": base64.b64encode(data).decode()}})
+    blocks.append({"type": "text", "text": json.dumps({"task": "analyse_document", "facts": facts}, ensure_ascii=False)})
+    logged = {"task": "analyse_document", "required_type": facts.get("expected_document", {}).get("type"),
+              "scheme": facts.get("scheme"), "image_sent": bool(data and mime),
+              "ocr_text_characters": len(facts.get("ocr_text") or ""),
+              "note": "Document bytes, OCR text and names are sent to the model but not stored in this log."}
+
+    def check(raw: dict) -> dict:
+        found = DocumentAnalysis.model_validate(raw)
+        strings = _doc_strings(found)
+        _no_forbidden(strings, AUTHENTICITY_WORDS, "makes a claim about authenticity, which is not allowed")
+        _no_forbidden(strings, DECISION_WORDS, "states a decision, which is not allowed")
+        _no_forbidden(strings, OWNERSHIP_WORDS, "makes a claim about legal ownership or eligibility, which is not allowed")
+        return found.model_dump()
+
+    return _run(db, user_id, DOC_ANALYSIS, DOC_ANALYSIS_SYSTEM, logged, check, client, content=blocks,
+                application_id=application_id)

@@ -9,7 +9,8 @@ import pytest
 from PIL import Image, ImageDraw, ImageFont
 
 from src import (admin_service as admin, ai_service as ai, application_service as apps, auth, case_service as cases,
-                 database, decision_service as dec, document_intelligence as di, upload_service as up)
+                 database, decision_service as dec, document_intelligence as di, staff_service as staff,
+                 upload_service as up)
 from src.citizen_service import AccessDenied
 from src.seed import seed
 from tests.portal_helpers import new_citizen, png_bytes, ready_farm_draft
@@ -74,6 +75,14 @@ def submitted(db):
     return SimpleNamespace(citizen=citizen["user_id"], app=app_id, worker=worker, supervisor=supervisor)
 
 
+def accept_documents(db, worker, app_id):
+    """The case worker reviews every document still waiting (approval is refused until then)."""
+    from src import document_verification as dv
+    for item in dv.review_queue(db, worker):
+        if item["application_id"] == app_id:
+            dv.decide_review(db, worker, item["review_id"], "ACCEPT", "Checked the original against the application.")
+
+
 def file_id(db, app_id, rtype):
     return db.execute("SELECT file_id FROM uploaded_files WHERE application_id = ? AND required_type = ?",
                       (app_id, rtype)).fetchone()[0]
@@ -100,8 +109,20 @@ def test_blank_image_is_reported_as_no_text_not_invented():
 def test_pdf_text_layer_is_labelled_as_such_and_blank_pdf_has_no_text():
     from tests.portal_helpers import pdf_bytes
     result = di.run_ocr(pdf_bytes(), ".pdf")
-    assert result["status"] == "NO_TEXT" and result["method"] == "PDF_TEXT_LAYER"
-    assert "not OCRed" in result["note"]
+    assert result["status"] == "NO_TEXT"
+    assert result["method"] in ("PDF_TEXT_LAYER", "IMAGE_OCR")
+
+
+def test_scanned_pdf_is_rasterised_and_ocred():
+    pytest.importorskip("rapidocr")
+    pytest.importorskip("pypdfium2")
+    image = Image.open(io.BytesIO(text_image(["INCOME CERTIFICATE", "Name: Priya Test",
+                                              "Date of issue: 01/10/2026"]))).convert("RGB")
+    buffer = io.BytesIO()
+    image.save(buffer, "PDF")
+    result = di.run_ocr(buffer.getvalue(), ".pdf")
+    assert result["status"] == "DONE" and result["method"] == "IMAGE_OCR"
+    assert "INCOME CERTIFICATE" in result["text"].upper()
 
 
 def test_missing_ocr_engine_is_reported_honestly(monkeypatch):
@@ -296,6 +317,7 @@ def test_staff_ai_tasks_without_a_key_are_not_connected_and_not_logged(db, submi
 
 
 def test_recommendation_flow_and_required_reason(db, submitted):
+    accept_documents(db, submitted.worker, submitted.app)
     with pytest.raises(cases.InvalidInput):
         cases.submit_recommendation(db, submitted.worker, submitted.app, "APPLICATION_OUTCOME", "Looks fine to approve", "Documents match the record.")
     rec = cases.submit_recommendation(db, submitted.worker, submitted.app, "APPLICATION_OUTCOME", "Looks fine to approve",
@@ -313,6 +335,19 @@ def test_recommendation_flow_and_required_reason(db, submitted):
     assert db.execute("SELECT COUNT(*) FROM audit_log WHERE event_type = 'SUPERVISOR_DECISION'").fetchone()[0] == 1
     with pytest.raises(cases.InvalidInput, match="already"):
         dec.decide(db, submitted.supervisor, rec, "REJECT", "Changing my mind afterwards.")
+
+
+def test_escalation_cases_show_submission_and_supervisor_decision(db, submitted):
+    rec = cases.submit_recommendation(db, submitted.worker, submitted.app, "ESCALATION",
+                                      "Needs a second pair of eyes",
+                                      "The documents disagree on the date.")
+    waiting = staff.escalation_cases(db, submitted.supervisor)
+    assert waiting[0]["rec_id"] == rec and waiting[0]["status"] == "SUBMITTED"
+    assert waiting[0]["case_worker"] and waiting[0]["summary"] == "Needs a second pair of eyes"
+    dec.decide(db, submitted.supervisor, rec, "APPROVE", "Escalation acknowledged; please continue.")
+    decided = staff.escalation_cases(db, submitted.supervisor)[0]
+    assert decided["status"] == "APPROVED" and decided["decision"] == "APPROVE"
+    assert "Escalation acknowledged" in decided["decision_reason"]
 
 
 def test_decisions_are_immutable_in_the_database(db, submitted):

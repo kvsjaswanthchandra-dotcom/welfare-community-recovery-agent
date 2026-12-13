@@ -5,7 +5,7 @@ from datetime import timedelta
 import pytest
 from streamlit.testing.v1 import AppTest
 
-from src import auth, citizen_portal, citizen_service, database
+from src import auth, citizen_portal, citizen_service, database, session_cookie
 from src.seed import seed
 from src.validation import PROJECT_ROOT
 from tests.nav import menu_pages, open_app
@@ -156,6 +156,16 @@ def test_only_the_hash_of_a_token_is_stored(db):
     assert token not in str([tuple(r) for r in db.execute("SELECT * FROM user_sessions")])
 
 
+def test_session_identity_reads_the_role_from_the_database(db):
+    citizen = auth.start_session(db, 101)
+    staff = auth.start_session(db, 1)  # user 1 is a case worker
+    assert auth.session_identity(db, citizen) == {"user_id": 101, "role": "CITIZEN"}
+    assert auth.session_identity(db, staff) == {"user_id": 1, "role": "CASE_WORKER"}
+    assert auth.session_identity(db, "forged") is None
+    later = auth._now() + timedelta(hours=auth.SESSION_HOURS, minutes=1)
+    assert auth.session_identity(db, citizen, now=later) is None
+
+
 def test_require_citizen_refuses_a_missing_or_staff_session(db):
     with pytest.raises(citizen_service.AccessDenied):
         auth.require_citizen(db, None)
@@ -279,3 +289,23 @@ def test_forged_or_expired_token_shows_sign_in_not_data(seeded_file):
     at.session_state["citizen_token"] = "forged"
     at.run()
     assert [t.label for t in at.tabs] == ["Sign in", "Sign up"] and not menu_pages(at)
+
+
+def test_cookie_token_restores_the_portal_after_a_refresh(seeded_file, monkeypatch):
+    db = database.connect(seeded_file)
+    try:
+        token = auth.start_session(db, 101)
+    finally:
+        db.close()
+    monkeypatch.setattr(session_cookie, "read_token", lambda: token)
+    at = AppTest.from_file(APP_FILE, default_timeout=30).run()
+    assert not at.exception and not at.error
+    assert at.title[0].value == "Welcome, Aaravi"
+    assert menu_pages(at) == citizen_portal.NAV_ITEMS
+
+
+def test_invalid_cookie_returns_to_the_landing_page(seeded_file, monkeypatch):
+    monkeypatch.setattr(session_cookie, "read_token", lambda: "forged")
+    at = AppTest.from_file(APP_FILE, default_timeout=30).run()
+    assert any((b.key or "").startswith("enter_") for b in at.button)
+    assert not menu_pages(at)

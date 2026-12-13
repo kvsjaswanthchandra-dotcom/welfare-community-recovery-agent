@@ -294,17 +294,58 @@
         "IDENTITY_PROOF": {
           "label": "Identity / name proof",
           "valid_for_days": 3650,
-          "name_must_match": true
+          "name_must_match": true,
+          "accepted_documents": [
+            {
+              "kind": "IDENTITY_CARD"
+            }
+          ],
+          "check_fields": [
+            "holder_name"
+          ]
         },
         "INCOME_CERTIFICATE": {
           "label": "Income proof",
           "valid_for_days": 180,
-          "name_must_match": true
+          "name_must_match": true,
+          "accepted_documents": [
+            {
+              "kind": "INCOME_CERTIFICATE"
+            }
+          ],
+          "check_fields": [
+            "holder_name"
+          ]
         },
         "LAND_RECORD": {
-          "label": "Land or cultivation record",
+          "label": "Land ownership or cultivation evidence",
           "valid_for_days": 365,
-          "name_must_match": true
+          "name_must_match": true,
+          "accepted_documents": [
+            {
+              "kind": "LAND_RECORD_EXTRACT"
+            },
+            {
+              "kind": "RECORD_OF_RIGHTS"
+            },
+            {
+              "kind": "PATTADAR_PASSBOOK"
+            },
+            {
+              "kind": "ADANGAL_PAHANI"
+            },
+            {
+              "kind": "LEASE_AGREEMENT",
+              "allowed_when_land_tenure": [
+                "LEASED",
+                "BOTH"
+              ]
+            }
+          ],
+          "check_fields": [
+            "holder_name",
+            "land_extent"
+          ]
         }
       },
       "stages_from": "common.stages",
@@ -462,17 +503,41 @@
         "IDENTITY_PROOF": {
           "label": "Identity / name proof",
           "valid_for_days": 3650,
-          "name_must_match": true
+          "name_must_match": true,
+          "accepted_documents": [
+            {
+              "kind": "IDENTITY_CARD"
+            }
+          ],
+          "check_fields": [
+            "holder_name"
+          ]
         },
         "INCOME_CERTIFICATE": {
           "label": "Income proof",
           "valid_for_days": 180,
-          "name_must_match": true
+          "name_must_match": true,
+          "accepted_documents": [
+            {
+              "kind": "INCOME_CERTIFICATE"
+            }
+          ],
+          "check_fields": [
+            "holder_name"
+          ]
         },
         "BUSINESS_PROOF": {
           "label": "Business activity proof (for example a shop or vending registration)",
           "valid_for_days": 365,
-          "name_must_match": true
+          "name_must_match": true,
+          "accepted_documents": [
+            {
+              "kind": "BUSINESS_PROOF"
+            }
+          ],
+          "check_fields": [
+            "holder_name"
+          ]
         }
       },
       "stages_from": "common.stages",
@@ -607,17 +672,39 @@
         "IDENTITY_PROOF": {
           "label": "Identity / name proof",
           "valid_for_days": 3650,
-          "name_must_match": true
+          "name_must_match": true,
+          "accepted_documents": [
+            {
+              "kind": "IDENTITY_CARD"
+            }
+          ],
+          "check_fields": [
+            "holder_name"
+          ]
         },
         "INCOME_CERTIFICATE": {
           "label": "Income proof",
           "valid_for_days": 180,
-          "name_must_match": true
+          "name_must_match": true,
+          "accepted_documents": [
+            {
+              "kind": "INCOME_CERTIFICATE"
+            }
+          ],
+          "check_fields": [
+            "holder_name"
+          ]
         },
         "LIVELIHOOD_PROOF": {
           "label": "Livelihood proof (for example an artisan card, work certificate or photo of work)",
           "valid_for_days": 365,
-          "name_must_match": false
+          "name_must_match": false,
+          "accepted_documents": [
+            {
+              "kind": "LIVELIHOOD_PROOF"
+            }
+          ],
+          "check_fields": []
         }
       },
       "stages_from": "common.stages",

@@ -73,3 +73,44 @@ def test_only_assigned_case_worker_records_outcome_and_reason_required(db, verif
     corr.record_outcome(db, verified.worker, rid, "ACCEPTED", "Clear and complete copy received.")
     with pytest.raises(InvalidInput):
         corr.record_outcome(db, verified.worker, rid, "NOT_ACCEPTED", "Changing my mind afterwards.")
+
+
+def _linked_issue(db, app_id, required_type):
+    document_id = db.execute("SELECT document_id FROM documents WHERE application_id = ? AND required_type = ? "
+                             "ORDER BY recorded_at DESC, document_id DESC LIMIT 1",
+                             (app_id, required_type)).fetchone()[0]
+    with db:
+        return db.execute("INSERT INTO issues (application_id, document_id, issue_code, field, evidence, priority, "
+                          "owner, status, detected_at) VALUES (?, ?, 'DOC_EXPIRED', ?, 'Expired.', 'P2', "
+                          "'APPLICANT', 'OPEN', '2026-12-01T18:00:00')",
+                          (app_id, document_id, required_type)).lastrowid
+
+
+def _issue_status(db, issue_id):
+    return db.execute("SELECT status, resolved_at FROM issues WHERE issue_id = ?", (issue_id,)).fetchone()
+
+
+def test_reply_moves_issue_to_awaiting_verification_and_accept_resolves_it(db, verified):
+    issue_id = _linked_issue(db, verified.app, "INCOME_CERTIFICATE")
+    rid = corr.submit_reply(db, verified.citizen, verified.cid, "INCOME_CERTIFICATE", "new.png", png_bytes())
+    assert _issue_status(db, issue_id)["status"] == "AWAITING_VERIFICATION"
+    corr.record_outcome(db, verified.worker, rid, "ACCEPTED", "Clear and complete copy received.")
+    issue = _issue_status(db, issue_id)
+    assert issue["status"] == "RESOLVED" and issue["resolved_at"]
+    assert db.execute("SELECT status FROM documents WHERE document_id = (SELECT document_id FROM issues WHERE "
+                      "issue_id = ?)", (issue_id,)).fetchone()[0] == "REPLACED"
+    events = [r[0] for r in db.execute("SELECT event_type FROM audit_log WHERE application_id = ?",
+                                       (verified.app,))]
+    assert "ISSUE_AWAITING_VERIFICATION" in events and "ISSUE_RESOLVED" in events
+
+
+def test_not_accepted_reopens_the_issue(db, verified):
+    issue_id = _linked_issue(db, verified.app, "INCOME_CERTIFICATE")
+    rid = corr.submit_reply(db, verified.citizen, verified.cid, "INCOME_CERTIFICATE", "a.png", png_bytes())
+    assert _issue_status(db, issue_id)["status"] == "AWAITING_VERIFICATION"
+    corr.record_outcome(db, verified.worker, rid, "NOT_ACCEPTED", "Still cut off at the bottom.")
+    assert _issue_status(db, issue_id)["status"] == "OPEN"
+    assert _issue_status(db, issue_id)["resolved_at"] is None
+    events = [r[0] for r in db.execute("SELECT event_type FROM audit_log WHERE application_id = ?",
+                                       (verified.app,))]
+    assert "ISSUE_REOPENED" in events

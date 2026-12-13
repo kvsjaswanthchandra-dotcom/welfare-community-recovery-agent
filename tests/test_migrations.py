@@ -30,7 +30,7 @@ def test_old_style_fixture_really_has_only_nine_tables(old_style_db):
 
 def test_migration_preserves_every_original_row_and_definition(old_style_db):
     problems, before, after, applied = migrate.migrate_and_compare(old_style_db)
-    assert problems == [] and applied == [1, 2, 3, 4, 5, 6, 7, 8]
+    assert problems == [] and applied == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     assert before == after
     assert before["applications"]["rows"] == 75 and before["documents"]["rows"] > 0
 

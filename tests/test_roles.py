@@ -37,7 +37,7 @@ def seeded_file(tmp_path, monkeypatch):
 
 
 SUPERVISOR_CALLS = [svc.supervisor_overview, svc.list_all_applications, svc.overdue_cases,
-                    svc.priority_one_cases, svc.workload, svc.audit_events]
+                    svc.priority_one_cases, svc.escalation_cases, svc.workload, svc.audit_events]
 SYSTEM_CALLS = [svc.system_overview, svc.demo_clock, svc.dataset_status, svc.run_dataset_checks,
                svc.list_demo_users, svc.system_health]
 
@@ -102,7 +102,7 @@ def as_role(role):
 
 
 @pytest.mark.parametrize("role, pages", [
-    ("CASE_WORKER", ["Overview", "My Cases", "Case Workspace", "Application Queue", "Case Details", "Recovery Actions"]),
+    ("CASE_WORKER", ["Overview", "My Cases", "Case Workspace", "Document Reviews", "Application Queue", "Case Details", "Recovery Actions"]),
     ("SUPERVISOR", list(SUPERVISOR_PAGES) + ["Pending Reviews", "Evidence Review", "Assign Cases", "Decision History"]
      + list(SYSTEM_PAGES) + ["AI and OCR Status", "Scheme Configuration"]),
 ])
@@ -149,3 +149,61 @@ def test_no_demo_admin_role_in_the_app(seeded_file):
         go(at, page)
         assert not at.exception and not at.error, page
         assert "Demo Admin" not in " ".join(m.value for m in at.markdown)
+
+
+# --- Case Worker authorization and assignment isolation -----------------------------
+
+
+@pytest.mark.parametrize("user", [CITIZEN, ADMIN, 9999, None])
+def test_dashboard_data_refuses_unauthorized_roles(db, user):
+    from src import dashboard_data as data
+    with pytest.raises(AccessDenied):
+        data.get_overview(db, user)
+    with pytest.raises(AccessDenied):
+        data.list_queue(db, user)
+    with pytest.raises(AccessDenied):
+        data.application_ids(db, user)
+    with pytest.raises(AccessDenied):
+        data.get_case(db, "APP024", user)
+    with pytest.raises(AccessDenied):
+        data.list_actions(db, user)
+    with pytest.raises(AccessDenied):
+        data.action_type_options(db, user)
+
+
+def test_case_worker_dashboard_data_is_isolated_to_assigned_cases(db):
+    from src import case_service as cases, dashboard_data as data
+    w1_ids = set(data.application_ids(db, 1))
+    w2_ids = set(data.application_ids(db, 2))
+    assert w1_ids and w2_ids and w1_ids.isdisjoint(w2_ids)
+    assert "APP001" not in w1_ids and "APP001" not in w2_ids  # unassigned
+    assert "APP024" in w1_ids and "APP047" in w2_ids
+
+    # Case details blocks unassigned and other workers' cases.
+    with pytest.raises(AccessDenied):
+        data.get_case(db, "APP001", 1)
+    with pytest.raises(AccessDenied):
+        data.get_case(db, "APP047", 1)
+    assert data.get_case(db, "APP024", 1)["application"]["application_id"] == "APP024"
+
+    # Queue and actions contain only the worker's assigned applications.
+    assert {r["application_id"] for r in data.list_queue(db, 1, issue_status="All")} == w1_ids
+    assert {a["application_id"] for a in data.list_actions(db, 1, progress="All")} <= w1_ids
+    assert data.get_overview(db, 1)["total_applications"] == len(w1_ids)
+
+    # Claiming an unassigned case adds it only to the claimant's scope.
+    cases.claim(db, 1, "APP001")
+    assert "APP001" in data.application_ids(db, 1)
+    assert "APP001" not in data.application_ids(db, 2)
+    assert data.get_case(db, "APP001", 1)["application"]["application_id"] == "APP001"
+    with pytest.raises(AccessDenied):
+        data.get_case(db, "APP001", 2)
+
+
+def test_supervisor_retains_global_visibility_on_dashboard_queries(db):
+    from src import dashboard_data as data
+    assert len(data.application_ids(db, SUPERVISOR)) == 75
+    assert data.get_overview(db, SUPERVISOR)["total_applications"] == 75
+    assert data.get_case(db, "APP001", SUPERVISOR) is not None
+    assert data.get_case(db, "APP047", SUPERVISOR) is not None
+    assert len(data.list_actions(db, SUPERVISOR, progress="All")) == 97

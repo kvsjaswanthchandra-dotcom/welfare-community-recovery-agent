@@ -9,7 +9,7 @@ import streamlit as st
 
 from src import admin_service, ai_service, case_service as cases, decision_service as decisions
 from src import correction_service as corr, document_intelligence as di
-from src import upload_service
+from src import citizen_documents, upload_service
 from src.case_service import InvalidInput
 from src.citizen_service import AccessDenied
 from src.ui_components import (
@@ -127,6 +127,30 @@ def _finding_card(db, user_id, f, analysis_index: int) -> None:
         st.caption(f["review_note"])
 
 
+def _citizen_check_expander(db, user_id, file_id) -> None:
+    """What the citizen's own pre-submission check found (Python, OCR, AI suggestion). Not a verification."""
+    try:
+        c = citizen_documents.staff_check_for_file(db, user_id, file_id)
+    except AccessDenied:
+        return
+    if c is None:
+        return
+    with st.expander("Citizen's pre-submission check (not a verification)"):
+        for i in c["python"]:
+            st.markdown(f"- **{i['status'].title()}** {i['label']}: {i['detail']}")
+        o = c["ocr"]
+        st.caption(f"OCR: {o['status'].replace('_', ' ').lower()}" + (f", confidence {o['confidence']:.0%}" if o["confidence"] else ""))
+        if o["text"]:
+            st.code(o["text"], language=None)
+        if c["ai_status"] == "OK":
+            a = c["ai"]
+            ai_panel("Document analysis (suggestion for the citizen)", f"{a['category_explanation']} {a['explanation']} "
+                     f"Suggested: {a['suggested_action'].replace('_', ' ').lower()}.",
+                     model=ai_service.get_model(), call_id=c["ai_call_id"], created=c["created_at"])
+        elif c["ai_status"] != "NOT_RUN":
+            st.caption(f"AI analysis status: {c['ai_status']}.")
+
+
 def _documents_tab(db, user_id, application_id, file) -> None:
     st.caption("Three different things appear here and they are kept apart: Python rule checks, "
                "OCR text reading (a machine reading, can be wrong), and AI suggestions. " + HUMAN_NOTE)
@@ -145,6 +169,7 @@ def _documents_tab(db, user_id, application_id, file) -> None:
                     st.image(data, width=360)
                 except AccessDenied as problem:
                     st.caption(str(problem))
+            _citizen_check_expander(db, user_id, f["file_id"])
             if st.button("Analyse this document", key=f"analyse_{f['file_id']}",
                          help="Runs OCR, the Python comparison and, if connected, an AI reading."):
                 with st.spinner("Reading the document (first OCR run can take about ten seconds)..."):
@@ -330,6 +355,33 @@ def _recommend_tab(db, user_id, application_id, file) -> None:
                     st.rerun()
 
 
+ISSUE_STATUS_LABEL = {"OPEN": "Open", "AWAITING_VERIFICATION": "Fix waiting for your check"}
+ISSUE_EVENT_LABEL = {"ISSUE_AWAITING_VERIFICATION": "Fix detected, waiting for a check",
+                     "ISSUE_VERIFIED_RESOLVED": "Verified as resolved", "ISSUE_WAIVED": "Waived",
+                     "ISSUE_REOPENED": "Reopened", "ISSUE_RESOLVED": "Resolved after citizen reply"}
+
+
+def _issue_row(db, user_id: int, issue: dict) -> None:
+    """One open issue with the case worker's verification controls. Python detects; a person decides."""
+    waiting = issue["status"] == "AWAITING_VERIFICATION"
+    st.markdown(f"{priority_badge_html(issue['priority'])} **{issue['title']}** · "
+                f"{ISSUE_STATUS_LABEL.get(issue['status'], issue['status'])} — {issue['evidence']}",
+                unsafe_allow_html=True)
+    choices = {"RESOLVE": "Verified: resolved", "WAIVE": "Waive (not needed)"}
+    if waiting:
+        choices["REOPEN"] = "Not fixed: reopen"
+    with st.expander("Verify this issue", expanded=False):
+        with st.form(f"verify_issue_{issue['issue_id']}", clear_on_submit=True):
+            outcome = st.radio("Outcome", list(choices), format_func=choices.get, horizontal=True,
+                               key=f"vi_outcome_{issue['issue_id']}")
+            note = st.text_area("Reason (required)", key=f"vi_note_{issue['issue_id']}",
+                                placeholder="What you checked and why.")
+            if st.form_submit_button("Record outcome", type="primary"):
+                if _guard(lambda: cases.verify_issue(db, user_id, issue["issue_id"], outcome, note)):
+                    st.success("Recorded.")
+                    st.rerun()
+
+
 def render_workspace(db, user_id: int) -> None:
     page_header("Case Workspace", "Review the evidence, record your findings and propose what should happen.",
                 eyebrow="Case Worker")
@@ -352,13 +404,20 @@ def render_workspace(db, user_id: int) -> None:
     open_issues = [i for i in file["case"]["issues"] if i["status"] in ("OPEN", "AWAITING_VERIFICATION")]
     stat_cards([("Stage", app["current_stage"]), ("Open issues", len(open_issues)),
                 ("Files uploaded", len(file["files"])), ("Findings to review", sum(1 for f in file["findings"] if f["review_status"] == "PROPOSED"))])
-    tabs = st.tabs(["Overview", "Documents and findings", "Previous cases", "Notes", "Message to citizen", "Recommend"])
+    tab_names = ["Overview", "Documents and findings", "Previous cases", "Notes", "Message to citizen", "Recommend"]
+    wanted_tab = st.session_state.pop("cw_tab", "Overview")
+    tabs = st.tabs(tab_names, default=wanted_tab if wanted_tab in tab_names else "Overview")
     with tabs[0]:
         st.markdown(f"**{app['application_id']}** · {app['scheme_id']} · applicant {app['applicant']} · {app['district']}")
         rule_panel("Open issues found by the Python monitor",
                    "; ".join(f"{i['priority']} {i['title']}" for i in open_issues) or "No open issues.")
         for i in open_issues:
-            st.markdown(f"{priority_badge_html(i['priority'])} **{i['title']}** — {i['evidence']}", unsafe_allow_html=True)
+            _issue_row(db, user_id, i)
+        history = cases.issue_history(db, user_id, application_id)
+        if history:
+            with st.expander(f"Issue history ({len(history)})"):
+                show_table([{"When": h["when"], "By": h["by"], "Event": ISSUE_EVENT_LABEL.get(h["event"], h["event"]),
+                             "Details": h["details"]} for h in history])
         if file["submitted"]:
             st.caption(f"Submitted by the citizen on {file['submitted']['submitted_at'][:10]}.")
     with tabs[1]:
@@ -511,7 +570,7 @@ def render_scheme_config(db, user_id: int) -> None:
 def render_ai_status(db, user_id: int) -> None:
     page_header("AI and OCR Status", "What is connected, and every AI call that has been recorded.", eyebrow="Supervisor · System")
     s = admin_service.ai_and_ocr_status(db, user_id)
-    stat_cards([("AI", "Connected" if s["connected"] else "Not connected"), ("Model", s["model"]),
+    stat_cards([("AI", "Connected" if s["connected"] else "Not connected"), ("Provider", s["provider"]), ("Model", s["model"]),
                 ("OCR engine", "Available" if s["ocr_available"] else "Missing"),
                 ("Files uploaded", s["uploads"]), ("Documents analysed", s["analyses"])])
     st.caption(f"API key: {s['key_source']}. The key itself is never displayed. OCR engine: {s['ocr_engine']}.")
@@ -522,7 +581,13 @@ def render_ai_status(db, user_id: int) -> None:
         empty_state("No AI call has been recorded.", "Calls appear here once a key is configured and a task is run.")
 
 
-CASE_WORKER_NEW = {"My Cases": render_my_cases, "Case Workspace": render_workspace}
+def _render_document_reviews(db, user_id: int) -> None:
+    from src import doc_verification_ui
+    doc_verification_ui.render_document_reviews(db, user_id)
+
+
+CASE_WORKER_NEW = {"My Cases": render_my_cases, "Case Workspace": render_workspace,
+                   "Document Reviews": _render_document_reviews}
 SUPERVISOR_NEW = {"Pending Reviews": render_reviews, "Evidence Review": render_evidence,
                   "Assign Cases": render_assign, "Decision History": render_decision_history}
 SYSTEM_NEW = {"AI and OCR Status": render_ai_status, "Scheme Configuration": render_scheme_config}

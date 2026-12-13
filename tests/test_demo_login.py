@@ -65,4 +65,4 @@ def test_choosing_a_demo_account_fills_the_form_and_signs_in(seeded_file, role):
     assert at.text_input(key=password_key).value == demo_login.DEMO_PASSWORD_FOR[role]
     next(b for b in at.button if b.label == "Sign in").click().run()
     assert not at.exception and not at.error
-    assert any(b.label == "Sign out" for b in at.button)
+    assert any(b.label.lower() == "sign out" for b in at.button)

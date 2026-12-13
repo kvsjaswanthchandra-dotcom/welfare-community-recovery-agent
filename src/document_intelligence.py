@@ -13,7 +13,8 @@ Comes out: one saved analysis with structured findings, each labelled by where i
 Never claimed here: that a document is genuine, that a signature is authentic, or that
 anything proves identity. The AI reading is rejected if it says so.
 OCR engine: RapidOCR (PP-OCR models on ONNX Runtime). If it is missing, OCR is reported as
-UNAVAILABLE. Nothing is faked. Scanned PDFs (no text layer) are not OCRed in this prototype.
+UNAVAILABLE. Nothing is faked. A PDF with no text layer is rasterised with pypdfium2 and OCRed,
+up to a safe page limit; the page count and any truncation are reported in the note.
 """
 
 import io
@@ -33,6 +34,8 @@ from src.upload_service import read_file_for_staff
 
 LOW_CONFIDENCE = 0.6
 OCR_ENGINE_NAME = "RapidOCR (PP-OCR, ONNX Runtime)"
+PDF_OCR_PAGE_LIMIT = 5
+PDF_RENDER_SCALE = 2.0
 
 # Words that suggest a document type. A demonstration assumption, not an official list.
 TYPE_KEYWORDS = {
@@ -73,6 +76,66 @@ def _ocr_engine():
     return _engine
 
 
+def _ocr_scanned_pdf(data: bytes) -> dict:
+    """Rasterise an image-only PDF and OCR a bounded number of pages."""
+    if not ocr_available():
+        return {"status": "UNAVAILABLE", "method": "IMAGE_OCR", "engine": None, "text": "",
+                "confidence": None,
+                "note": "The PDF has no text layer and no OCR engine is installed "
+                        "(pip install rapidocr onnxruntime)."}
+    try:
+        import pypdfium2 as pdfium
+    except ImportError:
+        return {"status": "NO_TEXT", "method": "PDF_TEXT_LAYER", "engine": "pypdf", "text": "",
+                "confidence": None,
+                "note": "The PDF has no text layer. pypdfium2 is not installed, so the scan was not OCRed."}
+
+    document = None
+    try:
+        document = pdfium.PdfDocument(data)
+        total = len(document)
+        count = min(total, PDF_OCR_PAGE_LIMIT)
+        lines: list[str] = []
+        scores: list[float] = []
+        for index in range(count):
+            page = document[index]
+            bitmap = None
+            try:
+                bitmap = page.render(scale=PDF_RENDER_SCALE)
+                image = bitmap.to_pil()
+                buffer = io.BytesIO()
+                image.save(buffer, format="PNG")
+            finally:
+                if bitmap is not None:
+                    bitmap.close()
+                page.close()
+            result = _ocr_engine()(buffer.getvalue())
+            page_lines = list(result.txts or []) if result is not None and result.txts is not None else []
+            if page_lines:
+                lines.extend(page_lines)
+                scores.extend(float(s) for s in (result.scores or []))
+    except Exception as problem:  # noqa: BLE001 - report the failure, do not hide it
+        return {"status": "FAILED", "method": "IMAGE_OCR", "engine": OCR_ENGINE_NAME, "text": "",
+                "confidence": None, "note": f"The scanned PDF could not be OCRed ({type(problem).__name__})."}
+    finally:
+        if document is not None:
+            document.close()
+
+    truncated = count < total
+    if not lines:
+        note = f"No text layer and OCR read no text from {count} of {total} page(s)."
+        if truncated:
+            note += f" Only the first {count} pages were processed."
+        return {"status": "NO_TEXT", "method": "IMAGE_OCR", "engine": OCR_ENGINE_NAME, "text": "",
+                "confidence": None, "note": note}
+    note = f"Text OCRed from {count} of {total} scanned page(s)."
+    if truncated:
+        note += f" Only the first {count} pages were processed."
+    return {"status": "DONE", "method": "IMAGE_OCR", "engine": OCR_ENGINE_NAME,
+            "text": "\n".join(lines), "confidence": round(sum(scores) / len(scores), 3) if scores else None,
+            "note": note}
+
+
 def run_ocr(data: bytes, extension: str) -> dict:
     """{"status", "method", "engine", "text", "confidence", "note"}. Never invents text."""
     if extension == ".pdf":
@@ -85,9 +148,7 @@ def run_ocr(data: bytes, extension: str) -> dict:
         if text:
             return {"status": "DONE", "method": "PDF_TEXT_LAYER", "engine": "pypdf", "text": text,
                     "confidence": None, "note": "Text taken from the PDF's own text layer (no OCR needed)."}
-        return {"status": "NO_TEXT", "method": "PDF_TEXT_LAYER", "engine": "pypdf", "text": "",
-                "confidence": None,
-                "note": "The PDF has no text layer. Scanned PDFs are not OCRed in this prototype."}
+        return _ocr_scanned_pdf(data)
     if not ocr_available():
         return {"status": "UNAVAILABLE", "method": "IMAGE_OCR", "engine": None, "text": "",
                 "confidence": None, "note": "No OCR engine is installed (pip install rapidocr onnxruntime)."}

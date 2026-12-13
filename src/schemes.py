@@ -98,10 +98,21 @@ class FormField(_Strict):
         return self
 
 
+class AcceptedDocument(_Strict):
+    """One kind of document that may be uploaded for a requirement (see document_verification.KINDS)."""
+    kind: str
+    # Only accepted when the application's land_tenure answer is one of these (for example a lease).
+    allowed_when_land_tenure: list[str] | None = None
+
+
 class DocumentRule(_Strict):
     label: str
     valid_for_days: int | None
     name_must_match: bool = True
+    # Which kinds of document satisfy this requirement. Empty: any document is checked by hand.
+    accepted_documents: list[AcceptedDocument] = []
+    # Fields Python must find on the document and compare with the application.
+    check_fields: list[Literal["holder_name", "land_extent"]] = []
 
 
 class StageRule(_Strict):

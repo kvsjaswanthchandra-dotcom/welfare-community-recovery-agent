@@ -67,10 +67,39 @@ def render_overdue(db, user_id: int) -> None:
     page_header("Overdue / Escalated Cases",
                 "Stage time limits are set in the configuration, not official deadlines.")
     overdue = svc.overdue_cases(db, user_id)
-    p1 = svc.priority_one_cases(db, user_id)
+    tracker = svc.escalation_tracker(db, user_id)
+    escalations, counts = tracker["escalations"], tracker["counts"]
     metric_row([("Overdue applications", len(overdue)),
                 ("Delays with no recorded reason", sum(not r["reason_recorded"] for r in overdue)),
-                ("Open P1 issues", len(p1))])
+                ("Escalations waiting", counts["waiting"]),
+                (f"Waiting over {tracker['response_days']} days", counts["waiting_too_long"])])
+
+    st.subheader("Escalations from case workers")
+    st.caption(f"Python flags an escalation that waits more than {tracker['response_days']} days for a decision "
+               "(a project setting, not an official deadline). Decide them in Pending Reviews.")
+    if not escalations:
+        empty_state("No case has been escalated. Case workers send escalations from the Case Workspace.")
+    else:
+        show_table([{
+            "Application": r["application_id"], "Status": status_badge(r["status"]),
+            "Case worker": r["case_worker"], "Summary": r["summary"],
+            "Submitted": r["submitted"],
+            "Days waiting": (f"⚠️ {r['days_waiting']}" if r["response_overdue"] else r["days_waiting"]),
+            "Supervisor decision": (f"{r['decision'].title()}: {r['decision_reason']}"
+                                    if r["decision"] else "Waiting for a decision"),
+        } for r in escalations], height=300)
+        st.caption(f"Approved {counts['approved']} · Rejected {counts['rejected']} · "
+                   f"Returned {counts['returned']} · Withdrawn {counts['withdrawn']}")
+
+    st.subheader("P1 issues with no escalation")
+    st.caption("Open highest-priority issues on applications that have no waiting or approved escalation. "
+               "These are not escalated: there is no escalation record for them.")
+    if not tracker["needs_escalation"]:
+        empty_state("Every open P1 issue is covered by an escalation.")
+    else:
+        show_table([{"Application": r["application_id"], "Issue": f"{r['code']} – {r['issue']}",
+                     "Case worker": r["case_worker"], "Owner": r["owner"], "Status": status_badge(r["status"]),
+                     "Detected": r["detected"]} for r in tracker["needs_escalation"]], height=300)
 
     st.subheader("Overdue applications")
     if not overdue:
@@ -82,14 +111,6 @@ def render_overdue(db, user_id: int) -> None:
             "Reason": "Recorded" if r["reason_recorded"] else "⚠️ None recorded",
             "Detail": r["detail"], "Detected": r["detected"]} for r in overdue], height=380)
 
-    st.subheader("Highest priority (P1) open issues")
-    st.caption("The system has no escalation record yet, so P1 is shown as the closest signal.")
-    if not p1:
-        empty_state("There are no open P1 issues.")
-    else:
-        show_table([{"Application": r["application_id"], "Issue": f"{r['code']} – {r['issue']}",
-                     "Owner": r["owner"], "Status": status_badge(r["status"]),
-                     "Detected": r["detected"]} for r in p1], height=300)
 
 
 def render_workload(db, user_id: int) -> None:

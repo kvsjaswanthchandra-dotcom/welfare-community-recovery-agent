@@ -14,7 +14,7 @@ from src import (ai_service as ai, application_service as apps, auth, case_servi
                  upload_service as up)
 from src.citizen_service import AccessDenied
 from tests.portal_helpers import GOOD_PROFILE, FARM_FORM
-from tests.test_staff_workflow import db, no_key, text_image  # noqa: F401  (fixtures)
+from tests.test_staff_workflow import accept_documents, db, no_key, text_image  # noqa: F401  (fixtures)
 
 
 def _form(income_issue="01/04/2026"):
@@ -115,6 +115,7 @@ def test_full_journey(db):
     assert statuses.count("UPLOADED") == 1 and "REPLACED" in statuses  # nothing deleted
 
     # 10. Escalation recommendation, and the supervisor decides
+    accept_documents(db, worker, app_id)  # documents are reviewed before approval can be proposed
     rec = cases.submit_recommendation(db, worker, app_id, "APPLICATION_OUTCOME", "Documents now complete.",
                                       "All three documents are valid after the replacement.", "APPROVE")
     assert [p["rec_id"] for p in dec.pending_reviews(db, supervisor)].count(rec) == 1

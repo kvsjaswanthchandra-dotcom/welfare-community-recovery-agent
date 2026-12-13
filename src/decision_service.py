@@ -129,6 +129,9 @@ def decide(db: sqlite3.Connection, user_id: int, rec_id: int, decision: str, rea
         raise InvalidInput("This recommendation has already been decided or withdrawn.")
     application_id, kind = rec["application_id"], rec["kind"]
     status = {"APPROVE": "APPROVED", "REJECT": "REJECTED", "RETURN": "RETURNED"}[decision]
+    if kind == "APPLICATION_OUTCOME" and decision == "APPROVE" and rec["proposed_outcome"] == "APPROVE":
+        from src import document_verification  # no approval while evidence is unreviewed or rejected
+        document_verification.require_documents_settled(db, application_id)
     now = datetime.now().isoformat(timespec="seconds")
     stamp = f"{demo_date()}T{datetime.now():%H:%M:%S}"
     with db:

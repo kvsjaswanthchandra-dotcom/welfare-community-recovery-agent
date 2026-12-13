@@ -148,6 +148,7 @@ def ai_and_ocr_status(db: sqlite3.Connection, user_id: int) -> dict:
     by_task = [dict(r) for r in db.execute(
         "SELECT purpose, status, COUNT(*) AS calls FROM ai_calls GROUP BY purpose, status ORDER BY purpose, status")]
     return {"connected": ai_service.is_connected(), "model": ai_service.get_model(),
+            "provider": ai_service.PROVIDER_LABEL.get(ai_service.get_provider(), "None"),
             "key_source": "environment or Streamlit secrets (never shown)" if ai_service.is_connected() else "none configured",
             "ocr_available": document_intelligence.ocr_available(), "ocr_engine": document_intelligence.OCR_ENGINE_NAME,
             "calls_by_task": by_task,

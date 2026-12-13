@@ -14,7 +14,7 @@ from src import (ai_service as ai, case_service as cases, citizen_ai, decision_s
 from src.case_service import InvalidInput
 from src.citizen_service import AccessDenied
 from tests.portal_helpers import new_citizen
-from tests.test_staff_workflow import Fake, db, no_key, submitted, file_id, text_image  # noqa: F401
+from tests.test_staff_workflow import Fake, accept_documents, db, no_key, submitted, file_id, text_image  # noqa: F401
 
 
 def reply(text="Short helpful text.", points=None):
@@ -79,6 +79,7 @@ def test_history_and_escalation_use_recorded_facts_and_need_the_assigned_worker(
 
 
 def test_supervisor_evidence_review_is_supervisor_only_and_decides_nothing(db, submitted):
+    accept_documents(db, submitted.worker, submitted.app)
     rec = cases.submit_recommendation(db, submitted.worker, submitted.app, "APPLICATION_OUTCOME", "Docs complete.",
                                       "All documents valid.", "APPROVE")
     fake = Fake(reply("Evidence mostly supports the proposal.", ["Supporting: documents valid.", "To verify: income date."]))

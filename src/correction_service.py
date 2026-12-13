@@ -25,6 +25,46 @@ def _now() -> str:
     return datetime.now().isoformat(timespec="seconds")
 
 
+def _document_for_type(db, application_id: str, required_type: str) -> int | None:
+    row = db.execute(
+        "SELECT document_id FROM documents WHERE application_id = ? AND required_type = ? "
+        "ORDER BY recorded_at DESC, document_id DESC LIMIT 1", (application_id, required_type)).fetchone()
+    return row["document_id"] if row else None
+
+
+def _linked_issues(db, application_id: str, required_type: str, document_id: int | None,
+                   statuses: tuple[str, ...]) -> list:
+    """The open issue(s) a correction is about: by document first, then by its field."""
+    marks = ",".join("?" for _ in statuses)
+    if document_id is not None:
+        rows = db.execute(
+            "SELECT * FROM issues WHERE application_id = ? AND document_id = ? "
+            f"AND status IN ({marks}) ORDER BY issue_id", (application_id, document_id, *statuses)).fetchall()
+        if rows:
+            return rows
+    return db.execute(
+        "SELECT * FROM issues WHERE application_id = ? AND field = ? "
+        f"AND status IN ({marks}) ORDER BY issue_id", (application_id, required_type, *statuses)).fetchall()
+
+
+def _move_linked_issues(db, user_id: int, application_id: str, required_type: str, document_id: int | None,
+                        statuses: tuple[str, ...], new_status: str, event_type: str, now: str) -> None:
+    for issue in _linked_issues(db, application_id, required_type, document_id, statuses):
+        if new_status == "RESOLVED":
+            db.execute("UPDATE issues SET status = 'RESOLVED', resolved_at = ? WHERE issue_id = ?",
+                       (now, issue["issue_id"]))
+            db.execute("UPDATE recovery_actions SET completed_at = ? WHERE issue_id = ? AND completed_at IS NULL",
+                       (now, issue["issue_id"]))
+        else:
+            db.execute("UPDATE issues SET status = ?, resolved_at = NULL WHERE issue_id = ?",
+                       (new_status, issue["issue_id"]))
+        db.execute("INSERT INTO audit_log (user_id, application_id, event_type, details, created_at) VALUES "
+                   "(?, ?, ?, ?, ?)",
+                   (user_id, application_id, event_type,
+                    f"Issue {issue['issue_id']} ({issue['issue_code']}) moved from {issue['status']} to {new_status}.",
+                    now))
+
+
 def _own_verified_correction(db, user_id: int, correction_id: int):
     row = db.execute("SELECT c.*, a.applicant_id, a.application_status FROM correction_requests c "
                      "JOIN applications a USING (application_id) WHERE c.correction_id = ?",
@@ -72,6 +112,9 @@ def submit_reply(db: sqlite3.Connection, user_id: int, correction_id: int, requi
             rid = db.execute(
                 "INSERT INTO correction_responses (correction_id, application_id, file_id, citizen_note, submitted_at) "
                 "VALUES (?,?,?,?,?)", (correction_id, row["application_id"], file_id, " ".join(note.split())[:500] or None, now)).lastrowid
+            _move_linked_issues(db, user_id, row["application_id"], required_type,
+                                _document_for_type(db, row["application_id"], required_type),
+                                ("OPEN",), "AWAITING_VERIFICATION", "ISSUE_AWAITING_VERIFICATION", now)
             db.execute("INSERT INTO audit_log (user_id, application_id, event_type, details, created_at) VALUES "
                        "(?, ?, 'CORRECTION_REPLY_SUBMITTED', ?, ?)",
                        (user_id, row["application_id"], f"Citizen replied to message {correction_id} with a new {required_type}.", now))
@@ -110,6 +153,9 @@ def record_outcome(db, user_id: int, response_id: int, outcome: str, note: str) 
         raise InvalidInput("An outcome has already been recorded for this reply.")
     text = case_service._text(note, "The outcome note", 1000)
     now = _now()
+    required_type = db.execute("SELECT required_type FROM uploaded_files WHERE file_id = ?",
+                               (row["file_id"],)).fetchone()["required_type"]
+    document_id = _document_for_type(db, row["application_id"], required_type)
     with db:
         db.execute("UPDATE correction_responses SET status = ?, verified_by_user_id = ?, outcome_note = ?, verified_at = ? "
                    "WHERE response_id = ?", (outcome, user_id, text, now, response_id))
@@ -117,6 +163,15 @@ def record_outcome(db, user_id: int, response_id: int, outcome: str, note: str) 
             db.execute("UPDATE uploaded_files SET status = 'REPLACED' WHERE application_id = ? AND required_type = "
                        "(SELECT required_type FROM uploaded_files WHERE file_id = ?) AND status = 'UPLOADED' AND file_id <> ?",
                        (row["application_id"], row["file_id"], row["file_id"]))
+            if document_id is not None:
+                db.execute("UPDATE documents SET status = 'REPLACED' WHERE document_id = ?", (document_id,))
+            _move_linked_issues(db, user_id, row["application_id"], required_type, document_id,
+                                ("OPEN", "AWAITING_VERIFICATION"), "RESOLVED", "ISSUE_RESOLVED", now)
+            from src import document_verification
+            document_verification.supersede(db, row["application_id"], required_type, row["file_id"], user_id, text, now)
+        else:
+            _move_linked_issues(db, user_id, row["application_id"], required_type, document_id,
+                                ("AWAITING_VERIFICATION",), "OPEN", "ISSUE_REOPENED", now)
         db.execute("INSERT INTO audit_log (user_id, application_id, event_type, details, created_at) VALUES "
                    "(?, ?, 'CORRECTION_REPLY_VERIFIED', ?, ?)",
                    (user_id, row["application_id"], f"Reply {response_id} recorded as {outcome}.", now))

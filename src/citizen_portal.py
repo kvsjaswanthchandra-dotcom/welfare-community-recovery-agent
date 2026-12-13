@@ -1,4 +1,4 @@
-"""The Citizen portal: top navigation and its eight pages.
+"""The Citizen portal: a top branding bar, left-sidebar navigation and its eight pages.
 
 Every page gets the open database and the signed-in citizen's user_id. Pages only draw
 the screen. Rules and access checks live in the service modules (profile_service,
@@ -13,7 +13,8 @@ import streamlit as st
 
 from src import ai_service, application_service as apps, citizen_service as svc
 from src import correction_service as corr, eligibility, profile_service as ps, upload_service as up
-from src import citizen_ai, sidebar_info
+from src import citizen_ai, citizen_doc_ui, citizen_documents, sidebar_info
+from src import demo_documents, doc_verification_ui, document_verification, sample_fill
 from src.dashboard_data import demo_date
 from src.schemes import UnknownScheme, load_scheme_config
 from src.ui_components import (ai_not_run_panel, ai_panel, badge, e, empty_state, page_header,
@@ -44,17 +45,10 @@ PORTAL_CSS = """
 .st-key-portal_header button:hover { background:rgba(241,233,216,.14) !important; }
 .st-key-portal_header .brand { margin:0; }
 .portal-who { text-align:right; font-size:.85rem; opacity:.9; padding-top:.5rem; }
-.st-key-portal_nav { background:var(--glass); -webkit-backdrop-filter:blur(14px); backdrop-filter:blur(14px); border:1px solid rgba(255,255,255,.75); border-radius:16px;
-  box-shadow:0 8px 28px rgba(20,43,74,.09); padding:.3rem .5rem; margin-bottom:1.1rem; }
-.st-key-portal_nav [data-testid="stHorizontalBlock"] { flex-wrap:wrap; gap:.15rem; }
-.st-key-portal_nav [data-testid="stColumn"] { min-width:max-content; flex:1 1 auto; }
-.st-key-portal_nav button { border-radius:8px; min-height:2.2rem; white-space:nowrap; padding:0 .8rem; font-size:.9rem; }
-.st-key-portal_nav [data-testid="stHorizontalBlock"] { gap:.3rem; }
-.st-key-portal_header button { white-space:nowrap; padding:0 .7rem; }
-.st-key-portal_header [data-testid="stColumn"] { min-width:max-content; }
-.st-key-portal_nav button[data-testid="stBaseButton-primary"] { background:var(--forest);
-  color:var(--ivory-light); border-color:var(--forest); }
-.st-key-portal_nav button[data-testid="stBaseButton-primary"] * { color:var(--ivory-light); }
+[data-testid="stSidebarUserContent"] { min-height:calc(100vh - 3rem); display:flex; flex-direction:column; }
+[data-testid="stSidebarUserContent"] > [data-testid="stVerticalBlock"] { flex:1 1 auto; display:flex; flex-direction:column; }
+.st-key-sidebar_bottom { margin-top:auto; padding-top:.6rem; }
+.block-container { max-width:1280px; }
 .scheme-icon { font-family:'Material Symbols Rounded'; font-size:1.6rem; color:var(--forest);
   line-height:1; }
 .scheme-title { font-family:'Inter',system-ui,sans-serif; font-size:1.2rem; color:var(--forest-deep);
@@ -106,6 +100,28 @@ def go(page: str, **state) -> None:
         st.session_state[f"citizen_{key}"] = value
 
 
+def _fv(key: str) -> str:
+    """Widget key, renewed after a sample fill so the boxes show the newly saved values."""
+    v = st.session_state.get("sample_fill_v", 0)
+    return key if not v else f"{key}_v{v}"
+
+
+def _sample_button(label: str, key: str, action) -> None:
+    """Demonstration only: one click fills the empty boxes with sample details and saves them."""
+    if not demo_documents.enabled():
+        return
+    if st.button(label, key=key, icon=":material/auto_fix_high:",
+                 help="Fills only the empty boxes with fictional sample details. You can change anything afterwards."):
+        try:
+            action()
+        except Exception as problem:  # validation errors are shown, never hidden
+            st.error(f"Could not fill the sample details: {problem}")
+            return
+        st.session_state["sample_fill_v"] = st.session_state.get("sample_fill_v", 0) + 1
+        st.session_state["citizen_notice"] = "Sample details filled in. Check them and change anything you like."
+        st.rerun()
+
+
 def _notice() -> None:
     st.markdown(f'<div class="notice">{e(load_scheme_config().notice)}</div>', unsafe_allow_html=True)
 
@@ -151,26 +167,40 @@ def _money(value) -> str:
 # --- top navigation -----------------------------------------------------------------
 
 
-def render_chrome(name: str, current: str, sign_out, leave) -> None:
-    """Header (brand, who is signed in, account actions) and the page navigation."""
+def render_header(name: str, leave) -> None:
+    """Top branding bar with the project name. Navigation lives in the left sidebar."""
     st.markdown(PORTAL_CSS, unsafe_allow_html=True)
     with st.container(key="portal_header"):
-        brand, who, out, back = st.columns([3, 2.6, 1.6, 1.9], vertical_alignment="center")
+        brand, who, back = st.columns([4, 2.6, 1.6], vertical_alignment="center")
         brand.markdown('<div class="brand"><span class="brand-mark">WR</span><div>'
-                       '<div class="brand-name">Welfare Recovery</div>'
+                       '<div class="brand-name">Welfare Application &amp; Recovery Agent</div>'
                        '<div class="brand-sub">Citizen portal (demonstration)</div></div></div>',
                        unsafe_allow_html=True)
         who.markdown(f'<div class="portal-who">Signed in as <strong>{e(name)}</strong></div>',
                      unsafe_allow_html=True)
-        out.button("Sign out", key="sign_out", icon=":material/logout:", width="stretch",
-                   on_click=sign_out)
         back.button("Switch role", key="switch_role", icon=":material/arrow_back:",
                     width="stretch", on_click=leave)
-    with st.container(key="portal_nav"):
-        for column, item in zip(st.columns(len(NAV_ITEMS)), NAV_ITEMS):
-            column.button(item, key=f"nav_citizen_{item}", width="stretch",
-                          type="primary" if item == current else "tertiary",
-                          on_click=go, args=(item,))
+
+
+NAV_ICONS = {"Home": ":material/home:", "Explore Schemes": ":material/search:", "My Profile": ":material/person:",
+             "Check Eligibility": ":material/fact_check:", "New Application": ":material/edit_document:",
+             "My Applications": ":material/folder_open:", "Track Application": ":material/timeline:",
+             "My Messages": ":material/mail:"}
+
+
+def render_sidebar(db, user_id: int, current: str, sign_out) -> None:
+    """Left sidebar: the eight pages on top, profile summary, Edit Profile and Sign Out at the bottom."""
+    with st.sidebar:
+        st.markdown('<p class="nav-label">Menu</p>', unsafe_allow_html=True)
+        for item in NAV_ITEMS:
+            st.button(item, key=f"nav_citizen_{item}", icon=NAV_ICONS[item], width="stretch",
+                      type="primary" if item == current else "tertiary", on_click=go, args=(item,))
+        with st.container(key="sidebar_bottom"):
+            st.divider()
+            sidebar_info.citizen_profile(db, user_id)
+            st.button("Edit Profile", key="sidebar_edit_profile", icon=":material/edit:", width="stretch",
+                      on_click=go, args=("My Profile",))
+            st.button("Sign Out", key="sign_out", icon=":material/logout:", width="stretch", on_click=sign_out)
 
 
 # --- Home ---------------------------------------------------------------------------
@@ -237,6 +267,26 @@ def render_home(db, user_id: int) -> None:
     st.subheader("Explore schemes")
     _notice()
     _scheme_summary_cards()
+    _ai_status_panel(db, user_id)
+
+
+def _ai_status_panel(db, user_id: int) -> None:
+    """Honest AI connection state. Only a logged, successful real call counts as verified."""
+    status = ai_service.connection_status(db)
+    with st.expander("AI connection: " + status["label"]):
+        st.caption(f"Provider: {status['provider_label']} · Model: {status['model']}" + (f" · key from {status['key_source']}" if status["key_source"] else ""))
+        if not status["configured"]:
+            st.warning(status["how_to_connect"])
+            return
+        st.caption("Last successful AI call: " + (status["last_success"] or "none yet"))
+        if status["last_error"]:
+            st.caption("Last failed call: " + status["last_error"])
+        if st.button("Test AI connection (one small real call)", key="ai_test", icon=":material/wifi_tethering:"):
+            with st.spinner("Calling the AI service…"):
+                result = ai_service.test_connection(db, user_id)
+            (st.success if result["status"] == "OK" else st.error)(
+                "AI call succeeded." if result["status"] == "OK" else result["message"])
+            st.rerun() if result["status"] == "OK" else None
 
 
 # --- Explore Schemes ----------------------------------------------------------------
@@ -323,6 +373,11 @@ def render_profile(db, user_id: int) -> None:
     if st.session_state.pop("citizen_profile_saved", False):
         st.success("Profile saved.")
     st.caption("Do not enter Aadhaar, PAN or bank numbers. They are not needed here.")
+    _sample_button("Fill with sample details (demonstration)", "fill_profile",
+                   lambda: sample_fill.fill_profile(db, user_id))
+    notice = st.session_state.pop("citizen_notice", None)
+    if notice:
+        st.info(notice)
 
     bands = ps.income_bands()
     band_codes = [b["code"] for b in bands]
@@ -335,42 +390,42 @@ def render_profile(db, user_id: int) -> None:
     with st.form("profile_form"):
         st.subheader("Personal details")
         a, b = st.columns(2)
-        name = a.text_input("Full name", profile["full_name"], key="pf_full_name")
+        name = a.text_input("Full name", profile["full_name"], key=_fv("pf_full_name"))
         try:
             dob_value = date.fromisoformat(profile["date_of_birth"]) if profile["date_of_birth"] else None
         except ValueError:
             dob_value = None
         dob = b.date_input("Date of birth", dob_value, min_value=date(1900, 1, 1),
-                           max_value=date.fromisoformat(demo_date()), format="DD/MM/YYYY", key="pf_dob")
+                           max_value=date.fromisoformat(demo_date()), format="DD/MM/YYYY", key=_fv("pf_dob"))
         a, b = st.columns(2)
-        mobile = a.text_input("Mobile number", profile["mobile"], max_chars=10, key="pf_mobile")
-        email = b.text_input("Email (optional)", profile["email"], key="pf_email")
+        mobile = a.text_input("Mobile number", profile["mobile"], max_chars=10, key=_fv("pf_mobile"))
+        email = b.text_input("Email (optional)", profile["email"], key=_fv("pf_email"))
 
         st.subheader("Address")
-        address = st.text_input("Address", profile["address_line"], key="pf_address")
+        address = st.text_input("Address", profile["address_line"], key=_fv("pf_address"))
         a, b = st.columns(2)
-        city = a.text_input("Village or city", profile["city_village"], key="pf_city")
+        city = a.text_input("Village or city", profile["city_village"], key=_fv("pf_city"))
         district = b.selectbox("District", districts, index=index(districts, profile["district"]),
-                               placeholder="Choose a district", key="pf_district")
+                               placeholder="Choose a district", key=_fv("pf_district"))
         a, b = st.columns(2)
-        a.text_input("State", profile["state"], disabled=True, key="pf_state")
-        pin = b.text_input("PIN code", profile["pin_code"], max_chars=6, key="pf_pin")
+        a.text_input("State", profile["state"], disabled=True, key=_fv("pf_state"))
+        pin = b.text_input("PIN code", profile["pin_code"], max_chars=6, key=_fv("pf_pin"))
 
         st.subheader("Occupation and livelihood")
         a, b = st.columns(2)
-        occupation = a.text_input("Occupation", profile["occupation"], key="pf_occupation")
+        occupation = a.text_input("Occupation", profile["occupation"], key=_fv("pf_occupation"))
         sector = b.selectbox("Livelihood category", sectors, index=index(sectors, profile["livelihood_sector"]),
                              format_func=ps.LIVELIHOOD_LABELS.get, placeholder="Choose one",
-                             key="pf_sector")
+                             key=_fv("pf_sector"))
         employment = st.text_input("Employment details (optional)", profile["employment_details"],
-                                   help="For example: seasonal work, shop in the local market.", key="pf_employment")
+                                   help="For example: seasonal work, shop in the local market.", key=_fv("pf_employment"))
 
         st.subheader("Household and income")
         a, b = st.columns(2)
         size = a.number_input("Household size", 1, 30, int(profile["household_size"] or 1) if profile["household_size"] else None,
-                              step=1, placeholder="Number of people", key="pf_size")
+                              step=1, placeholder="Number of people", key=_fv("pf_size"))
         band = b.selectbox("Annual household income", band_codes, index=index(band_codes, profile["income_band"]),
-                           format_func=ps.band_label, placeholder="Choose a band", key="pf_band")
+                           format_func=ps.band_label, placeholder="Choose a band", key=_fv("pf_band"))
         submitted = st.form_submit_button("Save profile", type="primary", icon=":material/check:")
 
     if submitted:
@@ -481,6 +536,11 @@ def render_eligibility(db, user_id: int) -> None:
     questions = eligibility.screening_questions(scheme_id)
     previous = (eligibility.latest_check(db, user_id, scheme_id) or {}).get("answers", {})
     st.caption("Age, district, livelihood and income are taken from your saved profile.")
+    _sample_button("Fill with sample answers and check (demonstration)", f"fill_elig_{scheme_id}",
+                   lambda: sample_fill.fill_eligibility(db, user_id, scheme_id))
+    notice = st.session_state.pop("citizen_notice", None)
+    if notice:
+        st.info(notice)
     answers = {}
     with st.form(f"screening_{scheme_id}"):
         for c in questions:
@@ -488,7 +548,7 @@ def render_eligibility(db, user_id: int) -> None:
                 options = ["YES", "NO", "UNSURE"]
                 value = st.radio(c.question, options, index=options.index(previous[c.id]) if previous.get(c.id) in options else None,
                                  format_func={"YES": "Yes", "NO": "No", "UNSURE": "Not sure"}.get, horizontal=True,
-                                 key=f"sq_{scheme_id}_{c.id}")
+                                 key=_fv(f"sq_{scheme_id}_{c.id}"))
             else:
                 try:
                     start = float(previous[c.id]) if c.id in previous else None
@@ -496,7 +556,7 @@ def render_eligibility(db, user_id: int) -> None:
                     start = None
                 value = st.number_input(c.question, min_value=c.min, max_value=c.max, value=start,
                                         step=0.5 if c.id == "landholding_acres" else 1.0, placeholder="Enter a number",
-                                        key=f"sq_{scheme_id}_{c.id}")
+                                        key=_fv(f"sq_{scheme_id}_{c.id}"))
             if value is not None:
                 answers[c.id] = value
         run = st.form_submit_button("Check eligibility", type="primary", icon=":material/fact_check:")
@@ -507,6 +567,8 @@ def render_eligibility(db, user_id: int) -> None:
         empty_state("No check yet for this scheme.", "Answer the questions above and press Check eligibility.")
     else:
         _show_result(db, user_id, check)
+    st.divider()
+    citizen_doc_ui.render_document_panel(db, user_id, scheme_id)
 
 
 # --- New Application ----------------------------------------------------------------
@@ -586,22 +648,24 @@ def _step_form(db, user_id: int, draft: dict, step: int, scheme, config, profile
     common_fields = {f.key: f for f in config.common.applicant_fields}
     collected = {"common": dict(form["common"]), "scheme": dict(form["scheme"])}
 
+    _sample_button("Fill with sample details (demonstration)", f"fill_step_{did}_{step}",
+                   lambda: sample_fill.fill_draft(db, user_id, did, step))
     with st.form(f"step_{did}_{step}"):
         if step == 0:
             st.text_input("Full name", profile["full_name"], disabled=True, key=f"{did}_name",
                           help="Taken from your profile. Edit it on the My Profile page.")
             for key in ("mobile", "district", "locality"):
                 collected["common"][key] = _field_widget(common_fields[key], scheme, config,
-                                                         form["common"].get(key, ""), f"{did}_c_{key}", profile)
+                                                         form["common"].get(key, ""), _fv(f"{did}_c_{key}"), profile)
         elif step == 1:
             for key in ("annual_household_income", "livelihood_sector"):
                 collected["common"][key] = _field_widget(common_fields[key], scheme, config,
-                                                         form["common"].get(key, ""), f"{did}_c_{key}", profile)
+                                                         form["common"].get(key, ""), _fv(f"{did}_c_{key}"), profile)
             st.caption("These are saved with this application only. Your profile is not changed.")
         else:
             for field in scheme.form_fields:
                 collected["scheme"][field.key] = _field_widget(field, scheme, config,
-                                                               form["scheme"].get(field.key, ""), f"{did}_s_{field.key}", profile)
+                                                               form["scheme"].get(field.key, ""), _fv(f"{did}_s_{field.key}"), profile)
         back, save, nxt = st.columns([1, 1, 1.4])
         went_back = back.form_submit_button("Back", disabled=step == 0, icon=":material/arrow_back:")
         saved = save.form_submit_button("Save draft", icon=":material/save:")
@@ -627,51 +691,131 @@ def _file_preview(db, user_id: int, file: dict) -> None:
         st.caption(f"PDF, {pages} page(s). A page preview is not shown in this prototype.")
 
 
+def _upload_and_check(db, user_id: int, did: str, rtype: str, rule, filename: str, data: bytes, collect) -> None:
+    """Save what was typed, store the file, check it straight away, then redraw the step."""
+    apps.save_draft(db, user_id, did, collect())  # never lose what was typed
+    before = up.current_files(db, user_id, did).get(rtype)
+    previous = ((document_verification.citizen_review(db, user_id, before["file_id"]) or {}).get("fields")
+                if before else None)
+    with st.spinner("Checking the document: reading the text, the kind of document and the details…"):
+        result = document_verification.upload_and_scan(db, user_id, did, rtype, filename, data)
+    if not result["saved"]:
+        st.session_state[f"scan_refused_{did}_{rtype}"] = result["problem"]
+    else:
+        _prefill_from_scan(db, user_id, did, rtype, rule, result["review"], previous)
+    counters = st.session_state.setdefault("citizen_upload_counter", {})
+    counters[(did, rtype)] = counters.get((did, rtype), 0) + 1
+    st.rerun()
+
+
+def _sample_picker(db, user_id: int, did: str, rtype: str, rule, collect) -> None:
+    """Demonstration only: upload a ready-made synthetic sample instead of choosing a file."""
+    options = demo_documents.choices(db, user_id, did, rtype)
+    expect = {o["key"]: o for o in options}
+    with st.expander("No file at hand? Use a sample document (demonstration)", icon=":material/description:"):
+        st.caption("Fictional samples made for your application. A sample is uploaded and checked exactly like a "
+                   "real file; nothing is decided in advance.")
+        pick = st.selectbox("Sample", list(expect), key=f"sample_pick_{did}_{rtype}",
+                            format_func=lambda k: f"{expect[k]['label']}  →  expected: {expect[k]['expect']}")
+        if st.button("Use this sample", key=f"sample_use_{did}_{rtype}", icon=":material/upload_file:"):
+            filename, data = demo_documents.build(db, user_id, did, rtype, pick)
+            _upload_and_check(db, user_id, did, rtype, rule, filename, data, collect)
+
+
+def _prefill_from_scan(db, user_id: int, did: str, rtype: str, rule, review: dict | None,
+                       previous: dict | None = None) -> None:
+    """Fill the name and date boxes with what the scan read. The citizen can still change them.
+
+    A box is filled when it is empty, or when it still holds exactly what the previous file's scan
+    read (so replacing a file refreshes it). A value the citizen typed is never overwritten.
+    """
+    fields = (review or {}).get("fields") or {}
+    old = previous or {}
+    draft = apps.get_draft(db, user_id, did)
+    form = draft["form"]
+    doc = dict(form["documents"].get(rtype, {}))
+    changed = False
+    for box, field, wanted in (("name_on_document", "holder_name", rule.name_must_match), ("issue_date", "issue_date", True)):
+        current, found = doc.get(box) or "", fields.get(field)
+        if wanted and found and found != current and (not current or current == (old.get(field) or "")):
+            doc[box], changed = found, True
+    if changed:
+        apps.save_draft(db, user_id, did, {**form, "documents": {**form["documents"], rtype: doc}})
+
+
 def _step_documents(db, user_id: int, draft: dict, scheme) -> None:
     did, form = draft["draft_id"], draft["form"]
-    st.info("Upload a PDF, JPG or PNG (5 MB at most). The name and date below are typed by you. "
-            "In this prototype the files are stored but not read or checked by AI or OCR.")
+    st.info("Upload a PDF, JPG or PNG (5 MB at most). Each file is checked straight away: the text is read, the "
+            "kind of document is recognised and the details are compared with your application.")
     current = up.current_files(db, user_id, did)
     counters = st.session_state.setdefault("citizen_upload_counter", {})
+    missing = [r for r in scheme.required_documents if r not in current]
+    if missing and demo_documents.enabled() and st.button(
+            "Upload correct samples for all missing documents (demonstration)", key=f"fill_docs_{did}",
+            icon=":material/auto_fix_high:", help="Fictional sample files, each checked exactly like a real upload."):
+        with st.spinner("Uploading and checking the sample documents…"):
+            for rtype in missing:
+                key = demo_documents.choices(db, user_id, did, rtype)[0]["key"]
+                filename, data = demo_documents.build(db, user_id, did, rtype, key)
+                result = document_verification.upload_and_scan(db, user_id, did, rtype, filename, data)
+                if result["saved"]:
+                    _prefill_from_scan(db, user_id, did, rtype, scheme.required_documents[rtype], result["review"])
+                counters[(did, rtype)] = counters.get((did, rtype), 0) + 1
+        st.rerun()
+
+    def collect() -> dict:
+        documents = {}
+        for rtype, rule in scheme.required_documents.items():
+            v = counters.get((did, rtype), 0)  # the boxes get new keys after each upload, so they show the saved values
+            issued = st.session_state.get(f"di_{did}_{rtype}_{v}")
+            saved = form["documents"].get(rtype, {})
+            name = st.session_state.get(f"dn_{did}_{rtype}_{v}", saved.get("name_on_document", ""))
+            documents[rtype] = {"name_on_document": name if rule.name_must_match else "",
+                                "issue_date": issued.isoformat() if issued else saved.get("issue_date", "")}
+        return {**form, "documents": documents}
+
     for rtype, rule in scheme.required_documents.items():
         with st.container(border=True):
             st.markdown(f"**{e(rule.label)}**" + (" " + badge("Uploaded", "forest") if rtype in current else " " + badge("Missing", "gold")),
                         unsafe_allow_html=True)
+            accepted = [document_verification.KINDS[k][0] for k in
+                        document_verification.allowed_kinds(rule, form["scheme"].get("land_tenure", ""))]
+            if accepted:
+                st.caption("Accepted: " + ", ".join(accepted) + ".")
             if rtype in current:
                 _file_preview(db, user_id, {**current[rtype], "file_id": current[rtype]["file_id"]})
+                doc_verification_ui.citizen_result_card(
+                    db, document_verification.citizen_review(db, user_id, current[rtype]["file_id"]))
+            refused = st.session_state.pop(f"scan_refused_{did}_{rtype}", None)
+            if refused:
+                doc_verification_ui.citizen_result_card(db, None, refused)
             n = counters.get((did, rtype), 0)
             chosen = st.file_uploader("Replace file" if rtype in current else "Choose file", type=["pdf", "jpg", "jpeg", "png"],
                                       key=f"up_{did}_{rtype}_{n}")
-            if chosen is not None and st.button("Save this file", key=f"save_file_{did}_{rtype}", icon=":material/upload:"):
-                try:
-                    up.save_upload(db, user_id, did, rtype, chosen.name, chosen.getvalue())
-                except up.InvalidUpload as problem:
-                    st.error(str(problem))
-                else:
-                    counters[(did, rtype)] = n + 1
-                    st.rerun()
+            if chosen is not None and st.button("Upload and check", key=f"save_file_{did}_{rtype}", icon=":material/upload:"):
+                _upload_and_check(db, user_id, did, rtype, rule, chosen.name, chosen.getvalue(), collect)
+            if demo_documents.enabled():
+                _sample_picker(db, user_id, did, rtype, rule, collect)
             if rtype in current and st.button("Remove file", key=f"rm_{did}_{rtype}", icon=":material/delete:"):
                 up.remove_upload(db, user_id, did, rtype)
                 st.rerun()
             doc = form["documents"].get(rtype, {})
             a, b = st.columns(2)
             if rule.name_must_match:
-                a.text_input("Name printed on the document", doc.get("name_on_document", ""), key=f"dn_{did}_{rtype}")
+                a.text_input("Name printed on the document", doc.get("name_on_document", ""), key=f"dn_{did}_{rtype}_{n}")
             try:
                 issued = date.fromisoformat(doc.get("issue_date", "")) if doc.get("issue_date") else None
             except ValueError:
                 issued = None
             b.date_input("Issue date on the document", issued, min_value=date(1960, 1, 1),
-                         max_value=date.fromisoformat(demo_date()), format="DD/MM/YYYY", key=f"di_{did}_{rtype}")
+                         max_value=date.fromisoformat(demo_date()), format="DD/MM/YYYY", key=f"di_{did}_{rtype}_{n}")
+    gate = document_verification.draft_gate(db, user_id, did)
+    for b in gate["blocked"]:
+        st.error(f"Before you continue: {b}")
+    if gate["pending"]:
+        st.warning("Waiting for manual verification by a case worker: " + ", ".join(gate["pending"])
+                   + ". You can continue and submit.")
     back, save, nxt = st.columns([1, 1, 1.4])
-
-    def collect() -> dict:
-        documents = {}
-        for rtype, rule in scheme.required_documents.items():
-            issued = st.session_state.get(f"di_{did}_{rtype}")
-            documents[rtype] = {"name_on_document": st.session_state.get(f"dn_{did}_{rtype}", "") if rule.name_must_match else "",
-                                "issue_date": issued.isoformat() if issued else ""}
-        return {**form, "documents": documents}
 
     if back.button("Back", key=f"doc_back_{did}", icon=":material/arrow_back:"):
         apps.save_draft(db, user_id, did, collect())
@@ -681,10 +825,13 @@ def _step_documents(db, user_id: int, draft: dict, scheme) -> None:
         apps.save_draft(db, user_id, did, collect())
         st.session_state["citizen_notice"] = "Draft saved."
         st.rerun()
-    if nxt.button("Save and continue", key=f"doc_next_{did}", type="primary", icon=":material/arrow_forward:"):
+    if nxt.button("Save and continue", key=f"doc_next_{did}", type="primary", icon=":material/arrow_forward:",
+                  disabled=bool(gate["blocked"])):
         apps.save_draft(db, user_id, did, collect())
         st.session_state["citizen_step"] = 4
         st.rerun()
+    if gate["blocked"]:
+        st.caption("Continue is switched off until the problem documents are replaced. Your draft is saved.")
 
 
 def _kv(pairs: list[tuple[str, str]]) -> None:
@@ -924,7 +1071,7 @@ def render_track(db, user_id: int) -> None:
             for item in t["to_fix"]:
                 with st.container(border=True):
                     st.markdown(f"**{e(item['title'])}**")
-                    st.caption(item["how_to_fix"] or item["problem"])
+                    st.caption(f"Status: {item['status_text']}. {item['how_to_fix'] or item['problem']}")
         elif not t["corrections"]:
             empty_state("Nothing to do right now.")
         details = apps.submitted_details(db, user_id, chosen)
@@ -934,10 +1081,12 @@ def render_track(db, user_id: int) -> None:
                 st.caption("A frozen copy. It does not change if you edit your profile.")
                 _kv([(k.replace("_", " ").title(), str(v)) for k, v in details["application_form"]["common"].items()]
                     + [(k.replace("_", " ").title(), str(v)) for k, v in details["application_form"]["scheme_specific"].items()])
+        doc_verification_ui.citizen_application_documents(db, user_id, chosen)
         if files:
             with st.expander("Your documents"):
                 for f in files:
-                    st.markdown(f"- {f['name']} ({f['size_bytes'] / 1024:.0f} KB)")
+                    human = citizen_documents.human_status(db, db.execute("SELECT * FROM uploaded_files WHERE file_id = ?", (f["file_id"],)).fetchone())
+                    st.markdown(f"- {f['name']} ({f['size_bytes'] / 1024:.0f} KB) — {human['text']}")
     _ai_help_section(db, user_id, chosen)
     if t["can_withdraw"]:
         _withdraw_control(db, user_id, chosen, "track")
@@ -976,7 +1125,6 @@ def render_portal(db, user_id: int, name: str, sign_out, leave) -> None:
         returning = db.execute("SELECT applicant_id FROM users WHERE user_id = ?", (user_id,)).fetchone()[0]
         st.session_state[PAGE_KEY] = "Home" if returning or ps.get_profile(db, user_id)["complete"] else "My Profile"
     page = st.session_state[PAGE_KEY]
-    render_chrome(name, page, sign_out, leave)
-    with st.sidebar:
-        sidebar_info.citizen_profile(db, user_id)
+    render_header(name, leave)
+    render_sidebar(db, user_id, page, sign_out)
     PAGES[page](db, user_id)

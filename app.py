@@ -9,29 +9,25 @@ import sqlite3
 
 import streamlit as st
 
-from src import auth, citizen_auth_pages, citizen_portal, citizen_service, landing
+from src import auth, bootstrap, citizen_auth_pages, citizen_portal, citizen_service, landing
 from src import dashboard_data as data
 from src import dashboard_pages as pages
 from src import sidebar_info, staff_auth_pages, staff_pages, staff_service, work_pages
+from src import session_cookie
 from src.ui import inject_css, nav_icon
 
 CITIZEN, CASE_WORKER, SUPERVISOR = "CITIZEN", "CASE_WORKER", "SUPERVISOR"
 
-def _db_only(render):
-    """The original case worker pages take only the database."""
-    return lambda db, user_id: render(db)
-
-
 CASE_WORKER_PAGES = {
-    "Overview": _db_only(pages.render_overview),
+    "Overview": pages.render_overview,
     **work_pages.CASE_WORKER_NEW,
-    "Application Queue": _db_only(pages.render_queue),
-    "Case Details": _db_only(pages.render_case),
-    "Recovery Actions": _db_only(pages.render_actions),
+    "Application Queue": pages.render_queue,
+    "Case Details": pages.render_case,
+    "Recovery Actions": pages.render_actions,
 }
 
-# role -> (label, pages). Case worker pages take only the database; the others also
-# take the signed-in user_id. The case worker keeps the original "page" state key.
+# role -> (label, pages). Every page receives (db, user_id) and checks role/scope in the backend.
+# The case worker keeps the original "page" state key.
 ROLES = {
     CASE_WORKER: ("Case Worker", CASE_WORKER_PAGES, "page"),
     CITIZEN: ("Citizen", citizen_portal.PAGES, "citizen_page"),
@@ -44,6 +40,15 @@ st.set_page_config(page_title="Welfare Recovery Assistant", page_icon=":material
 inject_css()
 
 
+@st.cache_resource(show_spinner="Preparing the demo database…")
+def _prepare_database() -> bool:
+    """On a new server, build the demo database once. An existing database is left alone."""
+    return bootstrap.ensure_database()
+
+
+_prepare_database()
+
+
 def go_to_page(page_key: str, page_name: str) -> None:
     """Menu button action. Pages read the same state key, so their own links keep working."""
     st.session_state[page_key] = page_name
@@ -53,6 +58,47 @@ def leave_workspace() -> None:
     """Back to the landing page. Menu pages and picked users are kept."""
     st.session_state["entered"] = False
 
+
+def _session_key(for_role: str) -> str:
+    return (citizen_auth_pages.TOKEN_KEY if for_role == CITIZEN
+            else staff_auth_pages.token_key(for_role))
+
+
+def _stored_token() -> str | None:
+    """A token already in this browser session, if any."""
+    for candidate in (CITIZEN, CASE_WORKER, SUPERVISOR):
+        token = st.session_state.get(_session_key(candidate))
+        if token:
+            return token
+    return None
+
+
+def _restore_cookie_session() -> bool:
+    """Sign the browser back in from its cookie, using the database for the role."""
+    token = session_cookie.read_token()
+    if not token:
+        return False
+    try:
+        with data.database_session() as restore_db:
+            identity = auth.session_identity(restore_db, token)
+    except (data.DatabaseUnavailable, sqlite3.Error):
+        return False
+    if identity is None or identity["role"] not in ROLES:
+        session_cookie.forget()  # stale, expired or revoked: remove it
+        return False
+    restored_role = identity["role"]
+    st.session_state["entered"] = True
+    st.session_state["portal"] = restored_role
+    st.session_state[_session_key(restored_role)] = token
+    return True
+
+
+forget_cookie = st.session_state.pop("_forget_cookie", False)
+if forget_cookie:
+    session_cookie.forget()
+if (not st.session_state.get("entered") and not forget_cookie
+        and _stored_token() is None):
+    _restore_cookie_session()
 
 if not st.session_state.get("entered"):
     landing.render_landing()
@@ -67,6 +113,7 @@ label, role_pages, page_key = ROLES[role]
 
 def sign_out_staff() -> None:
     token = st.session_state.pop(staff_auth_pages.token_key(role), None)
+    st.session_state["_forget_cookie"] = True
     try:
         with data.database_session() as sign_out_db:
             auth.sign_out(sign_out_db, token)
@@ -78,6 +125,7 @@ def sign_out_staff() -> None:
 def sign_out_citizen() -> None:
     """Revoke the session on the server, then return to the landing page."""
     token = st.session_state.pop(citizen_auth_pages.TOKEN_KEY, None)
+    st.session_state["_forget_cookie"] = True
     try:
         with data.database_session() as sign_out_db:
             auth.sign_out(sign_out_db, token)
@@ -108,6 +156,9 @@ if role == CITIZEN:
                  f"`python -m src.migrate --apply`. ({problem})")
         st.stop()
 
+if role == CITIZEN:
+    session_cookie.remember(st.session_state.get(citizen_auth_pages.TOKEN_KEY))
+
 # Staff must sign in too. Their identity and role come from the server-side session on
 # every run, never from anything chosen on the screen.
 staff_user = staff_name = None
@@ -130,7 +181,10 @@ if role != CITIZEN:
                  f"`python -m src.migrate --apply`. ({problem})")
         st.stop()
 
-if role == CITIZEN:  # the citizen portal has top navigation and no sidebar
+if role != CITIZEN:
+    session_cookie.remember(st.session_state.get(staff_auth_pages.token_key(role)))
+
+if role == CITIZEN:  # the citizen portal draws its own header and left-sidebar navigation
     try:
         with data.database_session() as portal_db:
             staff_service.require_role(portal_db, citizen_user, CITIZEN)
@@ -188,7 +242,7 @@ try:
                 role_pages[page](db, user_id)
                 if role in (CASE_WORKER, SUPERVISOR):
                     with applicant_slot:
-                        sidebar_info.staff_applicant(db, role)
+                        sidebar_info.staff_applicant(db, role, user_id, page=page)
             except citizen_service.AccessDenied as problem:
                 st.error(f"Access denied: {problem}")
 except data.DatabaseUnavailable as problem:

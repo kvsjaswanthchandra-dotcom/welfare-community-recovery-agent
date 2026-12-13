@@ -129,3 +129,28 @@ def test_citizen_reply_shows_on_tracking_page_and_case_worker_verifies_it_in_the
     at.text_area(key=f"outnote_{corr.responses(db, worker, app_id)[0]['response_id']}").input("Clear and complete copy.")
     click(at, f"out_ACCEPTED_{corr.responses(db, worker, app_id)[0]['response_id']}")
     assert corr.citizen_replies(db, citizen_id, app_id)[0]["status"] == "ACCEPTED"
+
+
+def test_unassigned_case_is_not_exposed_in_case_details_even_after_submission(case):
+    app_id, worker, _ = case
+    at = open_app(APP_FILE, "CASE_WORKER", 60, user_id=worker)
+    go(at, "Case Details")
+    assert not at.exception
+    assert app_id not in at.selectbox[0].options
+    at.session_state["case_id"] = app_id
+    at.run()
+    assert not at.exception
+    assert at.selectbox[0].value != app_id
+    # After claiming, the assigned worker sees it in Case Details, while the other worker does not.
+    db = database.connect(database.DATABASE_PATH)
+    cases.claim(db, worker, app_id)
+    other_worker = db.execute(
+        "SELECT user_id FROM users WHERE role = 'CASE_WORKER' AND user_id <> ?", (worker,)
+    ).fetchone()[0]
+    db.close()
+    at_owner = open_app(APP_FILE, "CASE_WORKER", 60, user_id=worker)
+    go(at_owner, "Case Details")
+    assert app_id in at_owner.selectbox[0].options
+    at_other = open_app(APP_FILE, "CASE_WORKER", 60, user_id=other_worker)
+    go(at_other, "Case Details")
+    assert app_id not in at_other.selectbox[0].options
