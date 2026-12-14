@@ -51,12 +51,12 @@ HOW_TO_FIX = {
     "FLD_INCOME_INVALID": "Correct your household income.",
     "FLD_DOB_INVALID": "Correct your date of birth.",
     "FLD_BANK_DETAILS_MISSING": "Provide the missing bank detail when a case worker asks "
-                                "for it. Never type a real bank number into this demo.",
+                                "for it. Never type a real bank number here.",
 }
 
 # Shown for issues that are not the citizen's to fix.
 STAFF_ISSUE_TEXT = {
-    "WF_STAGE_OVERDUE": "This stage has taken longer than the prototype's demo time limit. "
+    "WF_STAGE_OVERDUE": "This stage has taken longer than its configured time limit. "
                         "There is nothing you need to do.",
     "WF_STALL_UNEXPLAINED": "No reason for the delay has been recorded yet. "
                             "There is nothing you need to do.",

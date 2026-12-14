@@ -24,7 +24,7 @@ NAME = re.compile(r"[A-Za-z][A-Za-z .'\-]{1,79}")
 def require_admin(db: sqlite3.Connection, user_id: int) -> None:
     row = db.execute("SELECT role FROM users WHERE user_id = ?", (user_id,)).fetchone()
     if row is None or row["role"] != DEMO_ADMIN:
-        raise AccessDenied("This is only for the Demo Admin role.")
+        raise AccessDenied("This is only for the administrator role.")
 
 
 def require_monitor(db: sqlite3.Connection, user_id: int) -> None:
@@ -153,4 +153,6 @@ def ai_and_ocr_status(db: sqlite3.Connection, user_id: int) -> dict:
             "ocr_available": document_intelligence.ocr_available(), "ocr_engine": document_intelligence.OCR_ENGINE_NAME,
             "calls_by_task": by_task,
             "uploads": db.execute("SELECT COUNT(*) FROM uploaded_files WHERE status = 'UPLOADED'").fetchone()[0],
-            "analyses": db.execute("SELECT COUNT(*) FROM document_analyses").fetchone()[0]}
+            # Files checked by the current pipeline, plus any from the older analysis table.
+            "analyses": db.execute("SELECT COUNT(*) FROM citizen_document_checks").fetchone()[0]
+                        + db.execute("SELECT COUNT(*) FROM document_analyses").fetchone()[0]}

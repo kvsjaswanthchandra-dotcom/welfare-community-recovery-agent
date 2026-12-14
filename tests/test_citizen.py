@@ -222,8 +222,8 @@ def test_every_citizen_page_renders(seeded_file):
 
 
 def svc_pages():
-    from src.citizen_portal import PAGES
-    return list(PAGES)
+    from src.citizen_portal import NAV_ITEMS
+    return list(NAV_ITEMS)  # New Application opens from My Applications (tested in test_citizen_portal)
 
 
 def test_home_shows_database_count(seeded_file):
@@ -241,5 +241,5 @@ def test_case_worker_dashboard_still_default(seeded_file):
 def test_switching_citizen_changes_the_data(seeded_file):
     at = open_app(APP_FILE, "CITIZEN", 30, 131)
     go(at, "My Applications")
-    text = " ".join(c.value for c in at.caption)
+    text = " ".join(m.value for m in at.markdown)
     assert "APP031" in text and "APP001" not in text

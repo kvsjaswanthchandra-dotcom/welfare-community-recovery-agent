@@ -12,18 +12,18 @@ import streamlit as st
 from src import auth, bootstrap, citizen_auth_pages, citizen_portal, citizen_service, landing
 from src import dashboard_data as data
 from src import dashboard_pages as pages
-from src import sidebar_info, staff_auth_pages, staff_pages, staff_service, work_pages
+from src import sidebar_info, staff_auth_pages, staff_pages, staff_service, supervisor_pages, work_pages
 from src import session_cookie
+from src.display_names import clean
 from src.ui import inject_css, nav_icon
 
 CITIZEN, CASE_WORKER, SUPERVISOR = "CITIZEN", "CASE_WORKER", "SUPERVISOR"
 
+# The queue search and the recovery actions list live in My Cases, and the full case record in
+# the Case Workspace, so each task has one place in the menu.
 CASE_WORKER_PAGES = {
     "Overview": pages.render_overview,
     **work_pages.CASE_WORKER_NEW,
-    "Application Queue": pages.render_queue,
-    "Case Details": pages.render_case,
-    "Recovery Actions": pages.render_actions,
 }
 
 # role -> (label, pages). Every page receives (db, user_id) and checks role/scope in the backend.
@@ -31,8 +31,8 @@ CASE_WORKER_PAGES = {
 ROLES = {
     CASE_WORKER: ("Case Worker", CASE_WORKER_PAGES, "page"),
     CITIZEN: ("Citizen", citizen_portal.PAGES, "citizen_page"),
-    SUPERVISOR: ("Supervisor", {**staff_pages.SUPERVISOR_PAGES, **work_pages.SUPERVISOR_NEW,
-                                **staff_pages.SYSTEM_PAGES, **work_pages.SYSTEM_NEW}, "page_supervisor"),
+    # Six places; related screens are tabs inside them (see src/supervisor_pages.py).
+    SUPERVISOR: ("Supervisor", supervisor_pages.SUPERVISOR_MENU, "page_supervisor"),
 }
 
 st.set_page_config(page_title="Welfare Recovery Assistant", page_icon=":material/handshake:",
@@ -40,7 +40,7 @@ st.set_page_config(page_title="Welfare Recovery Assistant", page_icon=":material
 inject_css()
 
 
-@st.cache_resource(show_spinner="Preparing the demo database…")
+@st.cache_resource(show_spinner="Preparing the database…")
 def _prepare_database() -> bool:
     """On a new server, build the demo database once. An existing database is left alone."""
     return bootstrap.ensure_database()
@@ -111,6 +111,18 @@ if role not in ROLES:
 label, role_pages, page_key = ROLES[role]
 
 
+# Where a signed-in person was in the app. Cleared on sign-out so the next person to sign in
+# on this browser starts on the home page, not on the previous person's page, draft or case.
+CITIZEN_NAV_KEYS = ("citizen_page", "citizen_app", "citizen_draft", "citizen_new_id", "citizen_notice",
+                    "citizen_profile_saved", "citizen_scheme", "citizen_scheme_detail", "citizen_step")
+STAFF_NAV_KEYS = ("cw_case", "cw_tab")
+
+
+def _forget_navigation(keys) -> None:
+    for key in keys:
+        st.session_state.pop(key, None)
+
+
 def sign_out_staff() -> None:
     token = st.session_state.pop(staff_auth_pages.token_key(role), None)
     st.session_state["_forget_cookie"] = True
@@ -119,6 +131,7 @@ def sign_out_staff() -> None:
             auth.sign_out(sign_out_db, token)
     except (data.DatabaseUnavailable, sqlite3.Error):
         pass
+    _forget_navigation((page_key, *STAFF_NAV_KEYS))
     leave_workspace()
 
 
@@ -131,6 +144,7 @@ def sign_out_citizen() -> None:
             auth.sign_out(sign_out_db, token)
     except (data.DatabaseUnavailable, sqlite3.Error):
         pass
+    _forget_navigation(CITIZEN_NAV_KEYS)
     leave_workspace()
 
 
@@ -206,7 +220,7 @@ with st.sidebar:
     st.button("Switch role", key="switch_role", icon=":material/arrow_back:",
               width="stretch", on_click=leave_workspace)
     user_id = staff_user
-    st.caption(f"Signed in as **{staff_name}**")
+    st.caption(f"Signed in as **{clean(staff_name)}**")
     st.button("Sign out", key="sign_out", icon=":material/logout:", width="stretch",
               on_click=sign_out_staff)
 
@@ -231,7 +245,7 @@ with st.sidebar:
 try:
     with data.database_session() as db:
         if user_id is None:
-            st.warning(f"No {label} users were found. Load the demo data with "
+            st.info(f"No {label} users were found. Load the sample data with "
                        "`python -m src.seed`.")
         else:
             try:

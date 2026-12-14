@@ -7,6 +7,7 @@ import pandas as pd
 import streamlit as st
 
 from src import dashboard_data as data
+from src.display_names import clean_rows
 from src.ui import priority_badge, show_table, status_badge
 
 NAVY = "#142B4A"
@@ -14,10 +15,11 @@ FOREST = "#2563EB"
 
 
 def open_case(application_id: str) -> None:
-    """Button action: jump to the Case Details page for one application."""
-    st.session_state["case_id"] = application_id
-    st.session_state.pop("case_picker", None)  # the requested case wins over a stale widget value
-    st.session_state["page"] = "Case Details"
+    """Button action: open one application in the Case Workspace, on its Case record tab.
+    The workspace offers only cases this worker may open; anything else falls back to their own."""
+    st.session_state["cw_case"] = application_id
+    st.session_state["cw_tab"] = "Case record"
+    st.session_state["page"] = "Case Workspace"
 
 
 def open_workspace_recommend(application_id: str | None = None) -> None:
@@ -31,33 +33,19 @@ def open_workspace_recommend(application_id: str | None = None) -> None:
 # --- C. case details ----------------------------------------------------------------
 
 
-def render_case(db, user_id: int) -> None:
-    st.title("Case Details")
-    ids = data.application_ids(db, user_id)
-    if not ids:
-        st.info("No applications are assigned to you yet. Take a case from **My Cases**.")
-        return
-
-    requested = st.session_state.get("case_id")
-    if requested not in ids:
-        requested = ids[0]
-    st.session_state["case_id"] = requested
-    # The picker is a separate widget key so a stale, no-longer-allowed value can be cleared
-    # before the widget is drawn. Authorization still happens again in get_case below.
-    if st.session_state.get("case_picker") not in ids:
-        st.session_state.pop("case_picker", None)
-    application_id = st.selectbox("Application", ids, index=ids.index(requested), key="case_picker")
-    st.session_state["case_id"] = application_id
+def render_case_record(db, user_id: int, application_id: str) -> None:
+    """The full record of one case: application, documents, stage history, issues and recovery
+    actions. Shown as a tab of the Case Workspace. Scope is checked again in get_case."""
     case = data.get_case(db, application_id, user_id)
     if case is None:
-        st.warning(f"Application {application_id} was not found.")
+        st.info(f"Application {application_id} was not found.")
         return
 
     app = case["application"]
     open_issues = [i for i in case["issues"] if i["status"] in data.OPEN_STATUSES]
     top = min((i["priority"] for i in open_issues), default=None)
     header = st.columns(4)
-    header[0].metric("Current stage", app["current_stage"], border=True)
+    header[0].metric("Current stage", app["current_stage"].replace("_", " "), border=True)  # spaces let a long stage name wrap between words
     header[1].metric("Application status", app["application_status"].replace("_", " ").title(),
                      border=True)
     header[2].metric("Open issues", len(open_issues), border=True)
@@ -72,7 +60,7 @@ def render_case(db, user_id: int) -> None:
             st.subheader("Application")
             show_table([
                 {"Field": "Application ID", "Value": app["application_id"]},
-                {"Field": "Demo use case", "Value": app["use_case"]},
+                {"Field": "Use case", "Value": app["use_case"]},
                 {"Field": "Scheme", "Value": app["scheme_id"]},
                 {"Field": "Livelihood sector", "Value": app["livelihood_sector"].replace("_", " ").title()},
                 {"Field": "Applied on", "Value": app["application_date"]},
@@ -159,14 +147,14 @@ def action_rows(actions: list[dict], with_application: bool = False) -> list[dic
 
 
 def render_actions(db, user_id: int) -> None:
-    st.title("Recovery Actions")
-    st.caption("Recovery steps for your assigned cases. Review evidence and submit "
-               "proposals to a supervisor in Case Workspace → Recommend.")
+    """Every suggested recovery step on the worker's cases. Shown as a tab of My Cases."""
+    st.caption("Steps the Python rules suggest for your assigned cases. Select a row to open that case; "
+               "proposals to a supervisor are sent from Case Workspace → Recommend.")
 
     everything = data.list_actions(db, user_id)
     if not everything:
         st.info("No recovery actions are recorded for your assigned cases yet. "
-                "Take a case from **My Cases**.")
+                "Take a case in the **My queue** tab.")
         return
 
     cards = st.columns(4)
@@ -179,11 +167,11 @@ def render_actions(db, user_id: int) -> None:
                     border=True)
 
     search_col, approval_col, type_col, priority_col, progress_col = st.columns([1.2, 1, 1.3, 1, 1])
-    search = search_col.text_input("Search application ID", placeholder="e.g. APP024")
-    approval = approval_col.selectbox("Approval", ["All", "PENDING", "APPROVED", "REJECTED"])
-    action_type = type_col.selectbox("Action type", ["All"] + data.action_type_options(db, user_id))
-    priority = priority_col.selectbox("Priority", ["All"] + data.PRIORITIES)
-    progress = progress_col.selectbox("Progress", data.PROGRESS_CHOICES, index=1)
+    search = search_col.text_input("Search application ID", placeholder="e.g. APP024", key="act_search")
+    approval = approval_col.selectbox("Approval", ["All", "PENDING", "APPROVED", "REJECTED"], key="act_approval")
+    action_type = type_col.selectbox("Action type", ["All"] + data.action_type_options(db, user_id), key="act_type")
+    priority = priority_col.selectbox("Priority", ["All"] + data.PRIORITIES, key="act_priority")
+    progress = progress_col.selectbox("Progress", data.PROGRESS_CHOICES, index=1, key="act_progress")
 
     actions = data.list_actions(
         db, user_id, search=search,
@@ -201,7 +189,7 @@ def render_actions(db, user_id: int) -> None:
                   args=(everything[0]["application_id"],))
         return
     selection = st.dataframe(
-        pd.DataFrame(action_rows(actions, with_application=True)), hide_index=True,
+        pd.DataFrame(clean_rows(action_rows(actions, with_application=True))), hide_index=True,
         width="stretch", height=460, on_select="rerun", selection_mode="single-row",
         key="actions_table")
     chosen = selection.selection.rows
@@ -211,7 +199,7 @@ def render_actions(db, user_id: int) -> None:
         left_btn.button(f"Open Case Workspace → Recommend ({application_id})",
                         key="actions_open_recommend", type="primary",
                         on_click=open_workspace_recommend, args=(application_id,))
-        right_btn.button(f"Open case details for {application_id}",
+        right_btn.button(f"Open {application_id} in the Case Workspace",
                          key="actions_open_details",
                          on_click=open_case, args=(application_id,))
     else:
@@ -231,8 +219,8 @@ def render_action_table(actions: list[dict], empty: str) -> None:
 # --- B. application queue -----------------------------------------------------------
 
 
-def render_queue(db, user_id: int) -> None:
-    st.title("Application Queue")
+def render_queue_search(db, user_id: int) -> None:
+    """Search and filter the applications assigned to this worker (a tab of My Cases)."""
     st.caption("One row per assigned application. The issue shown is the most urgent one that "
                "matches the filters. Select a row to open its case.")
 
@@ -242,7 +230,7 @@ def render_queue(db, user_id: int) -> None:
         return
 
     search_col, case_col, stage_col, priority_col, status_col = st.columns([1.2, 1.6, 1.3, 1, 1])
-    search = search_col.text_input("Search application ID", placeholder="e.g. APP024")
+    search = search_col.text_input("Search application ID", placeholder="e.g. APP024", key="queue_search")
     use_case = case_col.selectbox("Use case", ["All"] + data.use_case_options())
     stage = stage_col.selectbox("Stage", ["All"] + data.stage_options())
     priority = priority_col.selectbox("Priority", ["All"] + data.PRIORITIES)
@@ -262,7 +250,7 @@ def render_queue(db, user_id: int) -> None:
                 "'All' in a filter.")
         return
 
-    table = pd.DataFrame([{
+    table = pd.DataFrame(clean_rows([{
         "Application": r["application_id"],
         "Applicant": r["applicant"],
         "Use case": r["use_case"],
@@ -273,7 +261,7 @@ def render_queue(db, user_id: int) -> None:
         "Owner": r["owner"] or "—",
         "Issue status": status_badge(r["issue_status"]),
         "Last updated": r["last_updated"] or "—",
-    } for r in rows])
+    } for r in rows]))
     selection = st.dataframe(
         table, hide_index=True, width="stretch", height=460,
         on_select="rerun", selection_mode="single-row", key="queue_table",
@@ -281,7 +269,7 @@ def render_queue(db, user_id: int) -> None:
     chosen = selection.selection.rows
     if chosen:
         application_id = rows[chosen[0]]["application_id"]
-        st.button(f"Open case details for {application_id}", type="primary",
+        st.button(f"Open {application_id} in the Case Workspace", type="primary",
                   on_click=open_case, args=(application_id,))
 
 

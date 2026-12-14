@@ -6,7 +6,7 @@ from src import application_service as apps, auth, database, eligibility, profil
 from src import upload_service as up
 from src.citizen_service import AccessDenied
 from src.validation import PROJECT_ROOT
-from tests.nav import go, open_app
+from tests.nav import go, open_new_application, open_app
 from tests.portal_helpers import GOOD_PROFILE
 
 APP_FILE = str(PROJECT_ROOT / "app.py")
@@ -37,7 +37,7 @@ def test_profile_button_completes_the_profile_and_keeps_what_was_entered(seeded_
     uid = register(seeded_file)
     at = open_app(APP_FILE, "CITIZEN", 30, uid)
     go(at, "My Profile")
-    press(at, "Fill with sample details (demonstration)")
+    press(at, "Fill with sample details")
     profile = ps.get_profile(database.connect(seeded_file), uid)
     assert profile["complete"] and profile["full_name"] == "Priya Test" and profile["mobile"] == "9111111111"
     assert profile["address_line"].startswith("H.No. 2-45/A") and profile["income_band"] == "B2"
@@ -57,7 +57,7 @@ def test_eligibility_button_answers_and_runs_the_check(seeded_file):
     uid = register(seeded_file, complete=True)
     at = open_app(APP_FILE, "CITIZEN", 30, uid)
     go(at, "Check Eligibility")
-    press(at, "Fill with sample answers and check (demonstration)")
+    press(at, "Fill with sample answers and check")
     check = eligibility.latest_check(database.connect(seeded_file), uid, "DEMO-FARM")
     assert check["answers"] == {"cultivates_land": "YES", "landholding_acres": 3.0}
 
@@ -88,13 +88,13 @@ def test_whole_application_with_buttons_only(seeded_file):
     uid = register(seeded_file)
     at = open_app(APP_FILE, "CITIZEN", 90, uid)
     go(at, "My Profile")
-    press(at, "Fill with sample details (demonstration)")
-    go(at, "New Application")
+    press(at, "Fill with sample details")
+    open_new_application(at)
     at.button(key="start_DEMO-FARM").click().run()
     for _ in range(3):
-        press(at, "Fill with sample details (demonstration)")
+        press(at, "Fill with sample details")
         press(at, "Save and continue")
-    press(at, "Upload correct samples for all missing documents (demonstration)")
+    press(at, "Upload correct samples for all missing documents")
     db = database.connect(seeded_file)
     did = apps.list_drafts(db, uid)[0]["draft_id"]
     assert set(up.current_files(db, uid, did)) == {"IDENTITY_PROOF", "INCOME_CERTIFICATE", "LAND_RECORD"}

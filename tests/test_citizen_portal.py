@@ -6,9 +6,9 @@ import pytest
 
 from src import application_service as apps, auth, database, eligibility, profile_service as ps
 from src import upload_service as up
-from src.citizen_portal import NAV_ITEMS, PAGES
+from src.citizen_portal import NAV_ITEMS, PAGES, SUB_PAGES
 from src.validation import PROJECT_ROOT
-from tests.nav import go, menu_pages, open_app
+from tests.nav import go, open_new_application, menu_pages, open_app
 from tests.portal_helpers import GOOD_PROFILE, FARM_FORM, png_bytes
 
 APP_FILE = str(PROJECT_ROOT / "app.py")
@@ -37,9 +37,10 @@ def no_ai_key(monkeypatch):
     monkeypatch.setattr(ai_service, "_secret", lambda name: None)
 
 
-def test_sidebar_holds_the_eight_pages_and_the_profile_summary_at_the_bottom(seeded_file):
+def test_sidebar_holds_the_menu_pages_and_the_profile_summary_at_the_bottom(seeded_file):
     at, _ = new_portal(seeded_file)
-    assert menu_pages(at) == NAV_ITEMS == list(PAGES) and len(NAV_ITEMS) == 8
+    assert menu_pages(at) == NAV_ITEMS and len(NAV_ITEMS) == 7
+    assert set(PAGES) == set(NAV_ITEMS) | set(SUB_PAGES)  # New Application opens from My Applications
     sidebar_nav = [b.label for b in at.sidebar.button if (b.key or '').startswith('nav_')]
     assert sidebar_nav == NAV_ITEMS  # every page is in the left sidebar
     keys = [b.key for b in at.sidebar.button]
@@ -109,7 +110,7 @@ def test_home_shows_real_counts_and_scheme_cards(seeded_file):
     apps.start_draft(db, uid, "DEMO-FARM")
     at = open_app(APP_FILE, "CITIZEN", 30, uid)
     assert '<div class="stat-value">1</div><div class="stat-label">Drafts' in text(at)
-    assert "Finish your Demo Farmer Support Scheme application" in text(at)
+    assert "Finish your Farmer Support Scheme application" in text(at)
     assert [b.key for b in at.button if (b.key or "").startswith("home_view_")] == [
         "home_view_DEMO-FARM", "home_view_DEMO-BIZ", "home_view_DEMO-LIVE"]
 
@@ -117,7 +118,7 @@ def test_home_shows_real_counts_and_scheme_cards(seeded_file):
 def test_eligibility_page_needs_a_complete_profile(seeded_file):
     at, _ = new_portal(seeded_file, complete=False)
     go(at, "Check Eligibility")
-    assert at.warning and "complete your profile" in at.warning[0].value.lower()
+    assert at.info and any("complete your profile" in i.value.lower() for i in at.info)
     assert not [b for b in at.button if b.label == "Check eligibility"]
 
 
@@ -130,7 +131,7 @@ def test_eligibility_result_per_criterion_with_disclaimer_and_ai_not_connected(s
     assert not at.exception and not at.error
     body = text(at)
     assert "Preliminary criteria appear satisfied" in body and body.count("badge-forest") >= 6
-    assert "fictional demonstration assumptions for an internship prototype" in body
+    assert "fictional demonstration assumptions for an internship prototype" not in body  # notice removed on request
     assert "AI not connected" in body and "Not run" in body
     assert not [b for b in at.button if b.label.startswith("Explain this result")]
     saved = eligibility.latest_check(database.connect(seeded_file), uid, "DEMO-FARM")
@@ -156,9 +157,9 @@ def test_unmet_criteria_warn_but_do_not_block_applying(seeded_file):
     at.number_input(key="sq_DEMO-FARM_landholding_acres").set_value(2.0)
     next(b for b in at.button if b.label == "Check eligibility" and b.key != "check_apply").click().run()
     assert "Some configured criteria are not satisfied" in text(at)
-    assert any("can still apply" in w.value for w in at.warning)
+    assert any("can still apply" in w.value for w in at.info)
     at.button(key="check_apply").click().run()
-    assert not at.exception and at.title[0].value == "Demo Farmer Support Scheme"  # a draft opened
+    assert not at.exception and at.title[0].value == "Farmer Support Scheme"  # a draft opened
 
 
 def test_ai_explanation_is_shown_only_when_connected(seeded_file, monkeypatch):
@@ -186,10 +187,10 @@ def test_ai_explanation_is_shown_only_when_connected(seeded_file, monkeypatch):
 
 def test_starting_an_application_creates_a_prefilled_draft_and_steps_through(seeded_file):
     at, uid = new_portal(seeded_file)
-    go(at, "New Application")
+    open_new_application(at)
     at.button(key="start_DEMO-FARM").click().run()
     assert not at.exception and not at.error
-    assert at.title[0].value == "Demo Farmer Support Scheme"
+    assert at.title[0].value == "Farmer Support Scheme"
     assert at.text_input(key="DRF-0001_c_mobile").value == "9111111111"
     next(b for b in at.button if b.label == "Save and continue").click().run()  # personal -> household
     at.number_input(key="DRF-0001_c_annual_household_income").set_value(150000.0)
@@ -211,7 +212,13 @@ def test_draft_can_be_resumed_after_signing_in_again(seeded_file):
     go(at, "My Applications")
     assert "Drafts" in [s.value for s in at.subheader]
     at.button(key=f"apps_resume_{draft['draft_id']}").click().run()
-    assert not at.exception and at.text_input(key=f"{draft['draft_id']}_c_locality").value == "Sample Village 1"
+    # Continue opens the first step that still needs something: the form is filled, documents are not.
+    assert not at.exception and at.session_state["citizen_draft"] == draft["draft_id"]
+    assert at.session_state["citizen_step"] == 3 and "Missing" in text(at)
+    at.session_state["citizen_step"] = 0
+    at.run()
+    assert at.text_input(key=f"{draft['draft_id']}_c_locality").value == "Sample Village 1"
+    assert db.execute("SELECT COUNT(*) FROM application_drafts WHERE user_id = ?", (uid,)).fetchone()[0] == 1
 
 
 def test_review_page_blocks_submission_until_complete_and_then_submits(seeded_file):
@@ -221,7 +228,7 @@ def test_review_page_blocks_submission_until_complete_and_then_submits(seeded_fi
     apps.save_draft(db, uid, draft["draft_id"], FARM_FORM)
     at = open_app(APP_FILE, "CITIZEN", 30, uid)
     at.session_state["citizen_draft"], at.session_state["citizen_step"] = draft["draft_id"], 4
-    go(at, "New Application")
+    open_new_application(at)
     assert at.error and at.button(key=f"rev_submit_{draft['draft_id']}").disabled  # documents missing
     for rtype in FARM_FORM["documents"]:
         up.save_upload(db, uid, draft["draft_id"], rtype, "d.png", png_bytes())
@@ -240,7 +247,7 @@ def test_second_application_for_same_scheme_is_redirected_to_the_open_one(seeded
     from tests.portal_helpers import ready_farm_draft
     app_id = apps.submit_draft(db, uid, ready_farm_draft(db, uid))
     at = open_app(APP_FILE, "CITIZEN", 30, uid)
-    go(at, "New Application")
+    open_new_application(at)
     at.button(key="start_DEMO-FARM").click().run()
     assert at.title[0].value == "Track Application"
     assert any("already have an open application" in m.value for m in at.success)

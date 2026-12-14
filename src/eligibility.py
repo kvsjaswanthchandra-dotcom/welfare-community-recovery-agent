@@ -30,7 +30,7 @@ OUTCOME_TEXT = {
 OUTCOME_NOTE = {
     PRELIMINARY_SATISFIED: "This is a screening result only. A person reviews every submitted application.",
     NOT_MET: "You may still continue to apply. This is not a rejection: it only shows which "
-             "configured demonstration criteria were not met. A person reviews every submitted application.",
+             "configured criteria were not met. A person reviews every submitted application.",
     MORE_INFO: "Some answers are missing, so the screening cannot be completed yet.",
 }
 YES_NO = {"YES": True, "NO": False}

@@ -5,7 +5,10 @@ Comes out: a stored file and a row in uploaded_files, or a clear reason it was r
 
 What is checked (basic structure only):
   * the extension is on the configured list, and the size is within the limit
-  * the file's real content matches its extension (PDF, JPEG or PNG signature)
+  * the file's real content matches its extension (PDF, JPEG or PNG signature); web pages,
+    scripts, programs and archives are named and refused even when renamed
+  * no active content: PDFs with JavaScript, launch actions, embedded files, XFA forms or
+    rich media are refused, and no file may carry HTML or script markup
   * images open and are not corrupt (Pillow); PDFs parse, are not encrypted and have
     at least one page (pypdf)
 This does NOT read the text, judge clarity, or verify that a document is genuine.
@@ -39,8 +42,63 @@ SIGNATURES = {".pdf": (b"%PDF-",), ".jpg": (b"\xff\xd8\xff",), ".jpeg": (b"\xff\
 MIME = {".pdf": "application/pdf", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png"}
 
 
+# Never accepted as evidence, whatever the configuration says: they can run code in a browser or on a computer.
+BLOCKED_EXTENSIONS = {".html", ".htm", ".xhtml", ".shtml", ".svg", ".js", ".mjs", ".vbs", ".ps1", ".bat", ".cmd",
+                      ".sh", ".exe", ".dll", ".msi", ".scr", ".com", ".jar", ".apk", ".py", ".php", ".hta"}
+# Content that reveals what a file really is, whatever its name says.
+FOREIGN_CONTENT = [(b"MZ", "a Windows program"), (b"\x7fELF", "a program"), (b"PK\x03\x04", "a ZIP archive or Office document"),
+                   (b"#!", "a script"), (b"<?php", "a script"), (b"\xd0\xcf\x11\xe0", "an old Office document"),
+                   (b"Rar!", "an archive"), (b"7z\xbc\xaf", "an archive"), (b"GIF8", "a GIF image")]
+MARKUP = (b"<script", b"<html", b"<!doctype html", b"<iframe", b"<svg", b"javascript:", b"<?php", b"onerror=", b"onload=")
+PDF_ACTIVE = {b"/JavaScript": "JavaScript", b"/JS": "JavaScript", b"/Launch": "a launch action",
+              b"/EmbeddedFile": "an embedded file", b"/XFA": "an XFA form", b"/RichMedia": "rich media",
+              b"/SubmitForm": "a form that sends data", b"/ImportData": "a data import action"}
+
+
 class InvalidUpload(ValueError):
     """The file was refused. The message is safe to show to the citizen."""
+
+
+def _what_it_really_is(data: bytes) -> str | None:
+    head = data[:512].lstrip().lower()
+    if head.startswith((b"<!doctype html", b"<html", b"<script", b"<svg", b"<?xml")) or b"<html" in head:
+        return "a web page or script"
+    return next((label for sig, label in FOREIGN_CONTENT if data.startswith(sig)), None)
+
+
+def _pdf_active_content(data: bytes, reader) -> str | None:
+    """Name the first kind of active content in a PDF, or None. Checks the raw bytes (names written
+    in the file) and the parsed document catalogue (which also covers compressed object streams)."""
+    for name, label in PDF_ACTIVE.items():
+        # a PDF name ends at a delimiter, so /JS does not match /JSON-like text inside other names
+        start = data.find(name)
+        while start != -1:
+            after = data[start + len(name):start + len(name) + 1]
+            if not after or after in b" /<>[]()\r\n\t%":
+                return label
+            start = data.find(name, start + 1)
+    try:
+        root = reader.trailer["/Root"]
+        names = root.get("/Names") or {}
+        if "/JavaScript" in names or "/EmbeddedFiles" in names:
+            return "JavaScript" if "/JavaScript" in names else "an embedded file"
+        if "/AcroForm" in root and "/XFA" in root["/AcroForm"]:
+            return "an XFA form"
+        open_action = root.get("/OpenAction")
+        if open_action is not None and hasattr(open_action, "get") and open_action.get("/S") in ("/JavaScript", "/Launch"):
+            return "an automatic action"
+        if "/AA" in root:
+            return "an automatic action"
+        for page in reader.pages[:MAX_PDF_PAGES]:
+            if "/AA" in page:
+                return "an automatic action"
+            for annot in page.get("/Annots") or []:
+                action = annot.get_object().get("/A") or {}
+                if hasattr(action, "get") and action.get("/S") in ("/JavaScript", "/Launch", "/SubmitForm", "/ImportData"):
+                    return "an active link"
+    except (KeyError, AttributeError, TypeError, ValueError, PyPdfError, RecursionError):
+        return None
+    return None
 
 
 def _rules() -> dict:
@@ -55,6 +113,9 @@ def check_file(filename: str, data: bytes) -> dict:
     """Validate a file. Returns {"extension", "mime", "pages" or None, "width", "height"}."""
     rules = _rules()
     extension = Path(filename or "").suffix.lower()
+    if extension in BLOCKED_EXTENSIONS:
+        raise InvalidUpload("Web pages, scripts and programs cannot be uploaded as evidence. Please upload a "
+                            "PDF, JPG or PNG of the document.")
     if extension not in rules["accepted_extensions"]:
         allowed = ", ".join(rules["accepted_extensions"])
         raise InvalidUpload(f"This file type is not accepted. Please upload one of: {allowed}.")
@@ -64,8 +125,16 @@ def check_file(filename: str, data: bytes) -> dict:
     if len(data) > limit:
         raise InvalidUpload(f"The file is larger than {rules['max_size_mb']} MB.")
     if not any(data.startswith(sig) for sig in SIGNATURES[extension]):
+        really = _what_it_really_is(data)
+        if really:
+            raise InvalidUpload(f"This file is named {extension} but it is really {really}. Only real PDF, "
+                                "JPG or PNG documents are accepted.")
         raise InvalidUpload("The file's content does not match its type. It may be damaged "
                             "or renamed.")
+    lowered = data.lower()
+    if any(marker in lowered for marker in MARKUP):
+        raise InvalidUpload("The file contains web page or script code, so it was refused for safety. Please "
+                            "upload a plain scan or photo of the document.")
     info = {"extension": extension, "mime": MIME[extension], "pages": None, "width": None,
             "height": None}
     if extension == ".pdf":
@@ -79,6 +148,10 @@ def check_file(filename: str, data: bytes) -> dict:
             if pages > MAX_PDF_PAGES:
                 raise InvalidUpload(f"The PDF has more than {MAX_PDF_PAGES} pages.")
             reader.pages[0]  # forces the first page to parse
+            active = _pdf_active_content(data, reader)
+            if active:
+                raise InvalidUpload(f"The PDF contains {active}, so it was refused for safety. Please upload a "
+                                    "plain scan, or print the document to a new PDF.")
             info["pages"] = pages
         except InvalidUpload:
             raise
@@ -182,6 +255,15 @@ def current_files(db: sqlite3.Connection, user_id: int, draft_id: str) -> dict[s
         "file_id": r["file_id"], "name": r["original_name"], "mime": r["mime_type"],
         "size_bytes": r["size_bytes"], "uploaded_at": r["uploaded_at"], "status": r["status"]}
         for r in rows}
+
+
+def earlier_files(db: sqlite3.Connection, user_id: int, draft_id: str, required_type: str) -> list[dict]:
+    """Files this citizen replaced or removed for one document of a draft. They are kept, never deleted."""
+    rows = db.execute("SELECT * FROM uploaded_files WHERE draft_id = ? AND owner_user_id = ? AND required_type = ? "
+                      "AND status IN ('REPLACED', 'REMOVED') ORDER BY uploaded_at DESC, file_id DESC",
+                      (draft_id, user_id, required_type)).fetchall()
+    return [{"file_id": r["file_id"], "name": r["original_name"], "uploaded_at": r["uploaded_at"],
+             "status": r["status"]} for r in rows]
 
 
 def application_files(db: sqlite3.Connection, user_id: int, application_id: str) -> list[dict]:

@@ -11,6 +11,7 @@ import streamlit as st
 
 from src import auth
 from src import dashboard_data as data
+from src.display_names import clean
 
 ROLE_ORDER = ("CITIZEN", "CASE_WORKER", "SUPERVISOR")
 DEMO_PASSWORD_FOR = {"CITIZEN": auth.DEMO_PASSWORD, "CASE_WORKER": auth.DEMO_STAFF_PASSWORD,
@@ -56,8 +57,8 @@ def render_picker(db: sqlite3.Connection, role: str, login_key: str, password_ke
             with data.database_session() as callback_db:  # the page's own connection is closed by now
                 st.session_state[password_key] = demo_password(callback_db, role, login) or ""
 
-    st.selectbox("Demo account (development only)", [None, *names], key=pick_key, on_change=fill,
-                 format_func=lambda v: "Choose a demo account to fill the form" if v is None
-                 else f"{names[v]} · {v}",
-                 help="Fictional accounts for reviewing the demo. They share a published demo "
+    st.selectbox("Test account (development only)", [None, *names], key=pick_key, on_change=fill,
+                 format_func=lambda v: "Choose a test account to fill the form" if v is None
+                 else (clean(names[v]) if "@" in str(v) else f"{clean(names[v])} · {v}"),
+                 help="Fictional test accounts for reviewing the app. They share a published test "
                       "password and are not for real use.")

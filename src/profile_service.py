@@ -22,7 +22,8 @@ from src.schemes import load_scheme_config
 from src.validation import MOBILE_PATTERN
 
 PIN_PATTERN = re.compile(r"[1-9][0-9]{5}")
-OTHER_DISTRICT = "Other (outside the demo coverage)"
+OTHER_DISTRICT = "Other (outside the covered districts)"
+LEGACY_OTHER_DISTRICTS = ("Other (outside the demo coverage)",)  # earlier wording, still valid in saved profiles
 
 LIVELIHOOD_LABELS = {
     "AGRICULTURE": "Agriculture (farming)",
@@ -163,7 +164,7 @@ def validate(form: dict) -> tuple[dict, dict[str, str]]:
             errors[field] = f"{label} is required."
         elif len(clean[field]) > limit:
             errors[field] = f"{label} must be at most {limit} characters."
-    if clean["district"] not in districts() + [OTHER_DISTRICT]:
+    if clean["district"] not in districts() + [OTHER_DISTRICT, *LEGACY_OTHER_DISTRICTS]:
         errors["district"] = "Choose a district from the list."
     if not PIN_PATTERN.fullmatch(clean["pin_code"]):
         errors["pin_code"] = "Enter a 6-digit PIN code."

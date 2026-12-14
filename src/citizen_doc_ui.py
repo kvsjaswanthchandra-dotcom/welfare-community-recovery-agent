@@ -48,12 +48,12 @@ def _ocr_section(check: dict | None) -> None:
     conf = f", average confidence {o['confidence']:.0%}" if o["confidence"] else ""
     st.caption(f"Status: {o['status'].replace('_', ' ').lower()} ({method}{conf}).")
     if o["status"] == "UNAVAILABLE":
-        st.warning("No OCR engine is installed, so the text could not be read. A case worker will read the document.")
+        st.info("No OCR engine is installed, so the text could not be read. A case worker will read the document.")
     elif o["status"] in ("NO_TEXT", "FAILED"):
-        st.warning("No text could be read. The document may be blurred, too dark or a scan. "
+        st.info("No text could be read. The document may be blurred, too dark or a scan. "
                    "You can upload a clearer copy, or submit it and a case worker will read it.")
     elif o["confidence"] is not None and o["confidence"] < 0.6:
-        st.warning("The text was hard to read. A clearer copy would help.")
+        st.info("The text was hard to read. A clearer copy would help.")
     f = check["fields"]
     if o["text"]:
         st.markdown(f"Read from the text: name **{e(f.get('name') or 'not found')}**, date **{e(f.get('issue_date') or 'not found')}**.",
@@ -176,7 +176,7 @@ def render_document_panel(db, user_id: int, scheme_id: str) -> None:
             st.markdown(f"**{e(r['label'])}** " + (badge("Uploaded", "forest") if d.get("uploaded") else badge("Missing", "gold")), unsafe_allow_html=True)
             if r["guide"]:
                 st.caption(r["guide"])
-            st.caption(f"Demonstration validity: {r['valid_for_days']} days." if r["valid_for_days"] else "")
+            st.caption(f"Validity period: {r['valid_for_days']} days." if r["valid_for_days"] else "")
             f = d.get("file")
             if f:
                 st.markdown(f'<div class="file-card"><strong>{e(f["name"])}</strong> &middot; {f["size_bytes"] / 1024:.0f} KB &middot; '

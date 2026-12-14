@@ -4,7 +4,7 @@ the case worker's Document Reviews page."""
 from src import application_service as apps, case_service as cases, database, document_verification as dv
 from src.validation import PROJECT_ROOT
 from tests import doc_samples as samples
-from tests.nav import go, open_app
+from tests.nav import go, open_new_application, open_app
 from tests.portal_helpers import new_citizen, ready_farm_draft
 
 APP_FILE = str(PROJECT_ROOT / "app.py")
@@ -30,7 +30,7 @@ def farm_draft(seeded_file, land):
 def open_documents_step(citizen, draft_id):
     at = open_app(APP_FILE, "CITIZEN", 60, citizen)
     at.session_state["citizen_draft"], at.session_state["citizen_step"] = draft_id, 3
-    go(at, "New Application")
+    open_new_application(at)
     return at
 
 
@@ -105,6 +105,35 @@ def test_decision_without_a_reason_is_refused_on_the_page(seeded_file):
     at.selectbox(key="dr_pick").set_value(review_id).run()
     next(b for b in at.button if b.label == "Record decision").click().run()
     assert at.error and dv.review_detail(db, worker, review_id)["status"] == "PENDING_CASE_WORKER_REVIEW"
+
+
+def test_no_decision_is_preselected_so_nothing_is_accepted_by_accident(seeded_file):
+    """The form clears after a refused submit. With no default, a second click with only a
+    reason is refused instead of silently recording "Accept"."""
+    citizen, draft_id = farm_draft(seeded_file, samples.land_record(name="P. Test"))
+    db = database.connect(seeded_file)
+    app_id = apps.submit_draft(db, citizen, draft_id)
+    worker = db.execute("SELECT MIN(user_id) FROM users WHERE role = 'CASE_WORKER'").fetchone()[0]
+    cases.claim(db, worker, app_id)
+    review_id = next(r["review_id"] for r in dv.review_queue(db, worker) if r["application_id"] == app_id)
+    at = open_app(APP_FILE, "CASE_WORKER", 60, user_id=worker)
+    go(at, "Document Reviews")
+    at.selectbox(key="dr_pick").set_value(review_id).run()
+    assert at.radio[0].value is None
+    at.text_area[0].input("The name shows only initials; please send a full-name copy.")
+    next(b for b in at.button if b.label == "Record decision").click().run()
+    assert at.error and dv.review_detail(db, worker, review_id)["status"] == "PENDING_CASE_WORKER_REVIEW"
+    at.radio[0].set_value("REQUEST_REPLACEMENT")
+    at.text_area[0].input("The name shows only initials; please send a full-name copy.")
+    next(b for b in at.button if b.label == "Record decision").click().run()
+    assert dv.review_detail(db, worker, review_id)["status"] == "REPLACEMENT_REQUESTED"
+
+    # The citizen's reply form starts on the document the case worker asked to replace.
+    from src import correction_service as corr
+    correction_id = db.execute("SELECT MAX(correction_id) FROM correction_requests WHERE application_id = ?",
+                               (app_id,)).fetchone()[0]
+    assert corr.replaceable_types(db, citizen, correction_id)[0] != "LAND_RECORD"  # not first alphabetically
+    assert corr.suggested_type(db, citizen, correction_id) == "LAND_RECORD"
 
 
 def test_scan_fills_empty_name_and_date_but_never_overwrites_typed_ones(seeded_file):

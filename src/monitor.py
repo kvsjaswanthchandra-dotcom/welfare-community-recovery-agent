@@ -44,7 +44,7 @@ def check_delay(events: list, rules: dict, as_of: date) -> list[tuple[Finding, i
     owner = _last_recorded(current, "owner")
     reason = _last_recorded(current, "reason_code")
     facts = (f"{stage} was entered on {entered_on}. {days} days have passed, "
-             f"{days - limit} over the {limit}-day demo limit.")
+             f"{days - limit} over the {limit}-day limit.")
 
     overdue = Finding(
         code="WF_STAGE_OVERDUE", field="current_stage",

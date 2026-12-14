@@ -7,9 +7,13 @@ Three sources of information look different on purpose:
 Never use ai_panel for Python logic. All dynamic text is HTML-escaped.
 """
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 from html import escape
 
 import streamlit as st
+
+from src.display_names import clean
 
 TONES = {"forest", "terracotta", "gold", "stone", "ai"}
 
@@ -26,7 +30,8 @@ REVIEW_LABEL = {"UNREVIEWED": "Not yet reviewed", "ACCEPTED": "Accepted by a per
 
 
 def e(value: object) -> str:
-    return escape(str(value), quote=True)
+    """HTML-escape a value for display (sample names read as they should on screen, see display_names)."""
+    return escape(clean(value), quote=True)
 
 
 def badge(text: str, tone: str = "stone") -> str:
@@ -58,7 +63,29 @@ def role_card_body(symbol: str, title: str, text: str) -> None:
                 unsafe_allow_html=True)
 
 
+# Pages shown as a tab inside another page keep their caption but not their own big title.
+_PAGE_TITLES = ContextVar("page_titles", default=True)
+
+
+@contextmanager
+def without_page_header():
+    """Render a page's body as part of another page: its title and eyebrow are left out."""
+    token = _PAGE_TITLES.set(False)
+    try:
+        yield
+    finally:
+        _PAGE_TITLES.reset(token)
+
+
+def page_titles_on() -> bool:
+    return _PAGE_TITLES.get()
+
+
 def page_header(title: str, caption: str | None = None, eyebrow: str | None = None) -> None:
+    if not _PAGE_TITLES.get():
+        if caption:
+            st.caption(caption)
+        return
     if eyebrow:
         st.markdown(f'<div class="section-label">{e(eyebrow)}</div>', unsafe_allow_html=True)
     st.title(title)

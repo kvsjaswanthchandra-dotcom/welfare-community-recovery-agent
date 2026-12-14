@@ -20,8 +20,8 @@ def render_staff_entry(db: sqlite3.Connection, role: str, leave) -> None:
                 f'<div class="brand-name" style="color:#142B4A">{e(label)} sign-in</div>'
                 '<div class="brand-sub" style="color:#64748B">Welfare Recovery · staff access</div></div></div>',
                 unsafe_allow_html=True)
-    page_header(f"{label} sign-in", "Staff do not register: demo accounts are prepared in advance. "
-                "Everything here is fictional demo data.")
+    page_header(f"{label} sign-in", "Staff do not register: accounts are created by the department. "
+                "All people and cases here are fictional sample data.")
     demo_login.render_picker(db, role, f"staff_login_{role}", f"staff_password_{role}")
     with st.form(f"staff_signin_{role}"):
         login = st.text_input("Staff email", key=f"staff_login_{role}", autocomplete="username")

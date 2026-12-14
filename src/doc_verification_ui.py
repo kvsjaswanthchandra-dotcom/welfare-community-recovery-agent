@@ -65,7 +65,7 @@ def citizen_result_card(db, review: dict | None, problem: str | None = None) -> 
         if others:
             st.caption("Also noticed: " + " ".join(r["message"] for r in others))
     elif status == "PENDING_CASE_WORKER_REVIEW":
-        st.warning("**Manual verification required.** The automatic check could not decide, so it did not approve "
+        st.info("**Manual verification required.** The automatic check could not decide, so it did not approve "
                    "or reject this document. A case worker will review it after you submit. You can continue." + kind
                    + "\n\n" + "\n".join(f"- {r['message']}" for r in reasons))
     else:
@@ -177,7 +177,7 @@ def render_document_reviews(db, user_id: int) -> None:
         st.info(f"Decision recorded: {d['status_text']}. {d['decision_reason'] or ''}")
         return
     if not d["assigned_to_me"]:
-        st.warning("This application has no case worker yet. Take it to record a decision.")
+        st.info("This application has no case worker yet. Take it to record a decision.")
         if st.button("Take this case", key=f"dr_take_{review_id}", icon=":material/assignment_ind:"):
             try:
                 cases.claim(db, user_id, d["application_id"])
@@ -187,8 +187,14 @@ def render_document_reviews(db, user_id: int) -> None:
                 st.rerun()
         return
     with st.form(f"dr_decide_{review_id}", clear_on_submit=True):
-        choice = st.radio("Your decision", list(DECISION_TEXT), format_func=DECISION_TEXT.get, horizontal=True)
-        reason = st.text_area("Reason (required, shown to the citizen)", placeholder="What you checked and why.")
+        # No preselected answer: the form clears after every submit (even a refused one), and a
+        # default of "Accept" would then be recorded by a second click without the worker choosing it.
+        choice = st.radio("Your decision", list(DECISION_TEXT), format_func=DECISION_TEXT.get, horizontal=True,
+                          index=None)
+        reason = st.text_area("Reason (required, at least 10 characters, shown to the citizen)",
+                              placeholder="Example: The name on the land record shows only initials. Please upload a copy "
+                                          "that shows your full name.",
+                              help="Write what you checked and why, in plain words: the citizen reads this exactly as written.")
         if st.form_submit_button("Record decision", type="primary"):
             try:
                 dv.decide_review(db, user_id, review_id, choice, reason)

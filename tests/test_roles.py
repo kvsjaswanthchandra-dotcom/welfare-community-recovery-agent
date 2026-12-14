@@ -9,7 +9,7 @@ from src import database
 from src import staff_service as svc
 from src.citizen_service import AccessDenied
 from src.seed import seed
-from src.staff_pages import SUPERVISOR_PAGES, SYSTEM_PAGES
+from src.supervisor_pages import SUPERVISOR_MENU
 from src.validation import PROJECT_ROOT
 
 APP_FILE = str(PROJECT_ROOT / "app.py")
@@ -102,9 +102,8 @@ def as_role(role):
 
 
 @pytest.mark.parametrize("role, pages", [
-    ("CASE_WORKER", ["Overview", "My Cases", "Case Workspace", "Document Reviews", "Application Queue", "Case Details", "Recovery Actions"]),
-    ("SUPERVISOR", list(SUPERVISOR_PAGES) + ["Pending Reviews", "Evidence Review", "Assign Cases", "Decision History"]
-     + list(SYSTEM_PAGES) + ["AI and OCR Status", "Scheme Configuration"]),
+    ("CASE_WORKER", ["Overview", "My Cases", "Case Workspace", "Document Reviews"]),
+    ("SUPERVISOR", ["Overview", "Applications", "Reviews", "Assign Cases", "Audit Logs", "System"]),
 ])
 def test_every_staff_page_opens(seeded_file, role, pages):
     at = as_role(role)
@@ -117,16 +116,19 @@ def test_every_staff_page_opens(seeded_file, role, pages):
 
 
 def test_every_citizen_page_opens(seeded_file):
-    from src.citizen_portal import PAGES
+    from src.citizen_portal import NAV_ITEMS
+    from tests.nav import open_new_application
     at = as_role("CITIZEN")
-    for page in PAGES:
+    for page in NAV_ITEMS:
         go(at, page)
         assert not at.exception and not at.error, page
+    open_new_application(at)  # not in the menu: opened from My Applications
+    assert not at.exception and not at.error
 
 
 def test_roles_are_separate_experiences(seeded_file):
     at = as_role("SUPERVISOR")
-    assert "Application Queue" not in menu_pages(at)
+    assert "My Cases" not in menu_pages(at)
     assert "Audit Logs" in menu_pages(at)
 
 
@@ -145,7 +147,8 @@ def test_no_demo_admin_role_in_the_app(seeded_file):
     from src import landing
     assert [r[0] for r in landing.ROLE_CARDS] == ["CITIZEN", "CASE_WORKER", "SUPERVISOR"]
     at = as_role("SUPERVISOR")
-    for page in ("System Overview", "System Health", "AI and OCR Status"):
+    assert list(SUPERVISOR_MENU) == menu_pages(at)
+    for page in ("System",):
         go(at, page)
         assert not at.exception and not at.error, page
         assert "Demo Admin" not in " ".join(m.value for m in at.markdown)

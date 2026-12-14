@@ -105,7 +105,7 @@ def test_unreadable_document_is_a_problem(db, farm):
 
 def test_unsupported_file_is_refused_and_not_stored(db, farm):
     result = upload(db, farm, "LAND_RECORD", b"MZ\x90\x00", name="setup.exe")
-    assert not result["saved"] and "not accepted" in result["problem"]
+    assert not result["saved"] and "cannot be uploaded as evidence" in result["problem"]
     assert db.execute("SELECT COUNT(*) FROM uploaded_files WHERE draft_id = ?", (farm.draft,)).fetchone()[0] == 0
 
 

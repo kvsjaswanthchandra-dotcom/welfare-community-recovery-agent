@@ -282,6 +282,19 @@ def test_sign_out_revokes_session_and_returns_to_landing(seeded_file):
     assert auth.session_user_id(db, token) is None
 
 
+def test_sign_out_forgets_the_page_so_the_next_person_starts_at_home(seeded_file):
+    at = open_app(APP_FILE, "CITIZEN", 30, 101,
+                  state={"citizen_page": "Check Eligibility", "citizen_scheme": "DEMO-FARM"})
+    next(b for b in at.button if b.key == "sign_out").click().run()
+    assert "citizen_page" not in at.session_state and "citizen_scheme" not in at.session_state
+
+
+def test_staff_sign_out_forgets_the_open_case(seeded_file):
+    at = open_app(APP_FILE, "CASE_WORKER", 30, state={"page": "Case Workspace"})
+    next(b for b in at.button if b.key == "sign_out").click().run()
+    assert "page" not in at.session_state and "cw_case" not in at.session_state
+
+
 def test_forged_or_expired_token_shows_sign_in_not_data(seeded_file):
     at = AppTest.from_file(APP_FILE, default_timeout=30)
     at.session_state["entered"] = True

@@ -31,7 +31,7 @@ def test_valid_files_are_accepted(db, draft, name, data):
 
 
 @pytest.mark.parametrize("name,data,fragment", [
-    ("a.exe", b"MZ....", "not accepted"), ("a.txt", b"hello", "not accepted"), ("noext", b"x", "not accepted"),
+    ("a.exe", b"MZ....", "cannot be uploaded as evidence"), ("a.txt", b"hello", "not accepted"), ("noext", b"x", "not accepted"),
     ("a.png", b"", "empty"), ("a.png", b"not an image at all", "does not match"),
     ("a.pdf", b"%PDF-1.4 garbage", "could not be read"), ("a.png", b"\x89PNG\r\n\x1a\n" + b"junk", "could not be read"),
     ("a.jpg", png_bytes(), "does not match"), ("a.pdf", png_bytes(), "does not match")])

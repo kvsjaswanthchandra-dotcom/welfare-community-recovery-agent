@@ -18,9 +18,9 @@ from src.seed import seed
 from src.validation import PROJECT_ROOT, SCHEME_RULES_PATH, load_json
 
 APP_FILE = str(PROJECT_ROOT / "app.py")
-NEW_SCHEMES = {"DEMO-FARM": "Demo Farmer Support Scheme",
-               "DEMO-BIZ": "Demo Small Business Support Scheme",
-               "DEMO-LIVE": "Demo Livelihood Assistance Scheme"}
+NEW_SCHEMES = {"DEMO-FARM": "Farmer Support Scheme",
+               "DEMO-BIZ": "Small Business Support Scheme",
+               "DEMO-LIVE": "Livelihood Assistance Scheme"}
 DISCLAIMER = ("These schemes and eligibility criteria are fictional demonstration assumptions for an "
               "internship prototype. They are not official government schemes or rules.")
 
@@ -52,10 +52,10 @@ def test_configuration_is_approved_and_labelled_fictional():
     config = schemes.load_scheme_config()
     assert schemes.is_approved(config)
     schemes.require_approved(config)
-    assert config.notice == DISCLAIMER and config.config_version == "1.2"
+    assert config.notice == DISCLAIMER and config.config_version == "1.3"
     assert config.common.state == "Telangana (demo)"
     for s in config.schemes.values():
-        assert s.demo_assumptions and s.version == "1.2" and s.restrictions
+        assert s.demo_assumptions and s.version == "1.3" and s.restrictions
         assert all(c.source in ("profile", "screening") for c in s.eligibility_criteria)
 
 
@@ -194,7 +194,7 @@ def test_explore_schemes_shows_three_cards_with_disclaimer(seeded_file):
     cards = " ".join(m.value for m in at.markdown)
     for name in NEW_SCHEMES.values():
         assert name in cards
-    assert "AP-CLSS" not in cards and DISCLAIMER in cards
+    assert "AP-CLSS" not in cards and DISCLAIMER not in cards  # the notice box was removed on request
     assert [b.key for b in at.button if b.key and b.key.startswith("view_")] == [f"view_{k}" for k in NEW_SCHEMES]
     assert [b.key for b in at.button if b.key and b.key.startswith("elig_")] == [f"elig_{k}" for k in NEW_SCHEMES]
 
@@ -203,13 +203,13 @@ def test_view_details_shows_configured_criteria_documents_and_disclaimer(seeded_
     at = open_browse(seeded_file)
     at.button(key="view_DEMO-FARM").click().run()
     assert not at.exception and not at.error
-    assert at.title[0].value == "Demo Farmer Support Scheme"
+    assert at.title[0].value == "Farmer Support Scheme"
     text = " ".join(m.value for m in at.markdown)
     for c in schemes.get_scheme("DEMO-FARM").eligibility_criteria:
         assert c.summary in text
     for d in schemes.get_scheme("DEMO-FARM").required_documents.values():
         assert d.label in text
-    assert DISCLAIMER in text
+    assert DISCLAIMER not in text  # the notice box was removed on request
     at.button(key="detail_back").click().run()
     assert at.title[0].value == "Explore Schemes"
 

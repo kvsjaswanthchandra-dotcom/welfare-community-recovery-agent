@@ -50,7 +50,9 @@ def test_workspace_separates_python_ocr_and_ai_and_says_ai_is_not_connected(case
     assert not at.exception and not at.error
     assert any(b.label == "Analyse this document" for b in at.button)
     assert "Python rule checks, OCR text reading" in text(at) and "AI: not connected" in text(at)
-    assert [t.label for t in at.tabs][:3] == ["Overview", "Documents and findings", "Previous cases"]
+    labels = [t.label for t in at.tabs]  # includes the tabs nested inside "Case record"
+    for tab in ("Overview", "Documents and findings", "Case record", "Previous cases", "Notes", "Recommend"):
+        assert tab in labels, tab
 
 
 def test_correction_is_saved_as_a_draft_then_verified_and_the_citizen_sees_only_the_verified_text(case):
@@ -79,10 +81,10 @@ def test_supervisor_must_give_a_reason_and_decision_shows_for_the_case_worker(ca
     rec = cases.submit_recommendation(db, worker, app_id, "ESCALATION", "Needs a supervisor", "The documents disagree on the date.")
     supervisor = db.execute("SELECT MIN(user_id) FROM users WHERE role = 'SUPERVISOR'").fetchone()[0]
     at = open_app(APP_FILE, "SUPERVISOR", 60, user_id=supervisor)
-    go(at, "Pending Reviews")
+    go(at, "Reviews")
     assert any(b.key == f"review_{rec}" for b in at.button)
     click(at, f"review_{rec}")
-    assert at.title[0].value == "Evidence Review"
+    assert at.title[0].value == "Reviews" and at.session_state["review_rec"] == rec
     assert any("Needs a supervisor" in m.value for m in at.markdown)
     at.text_area(key="decision_reason").input("no")
     next(b for b in at.button if b.label == "Approve").click().run()
@@ -101,9 +103,8 @@ def test_supervisor_must_give_a_reason_and_decision_shows_for_the_case_worker(ca
 def test_supervisor_system_pages_open_and_state_ai_is_not_connected(seeded_file, monkeypatch):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     at = open_app(APP_FILE, "SUPERVISOR", 60)
-    go(at, "AI and OCR Status")
+    go(at, "System")  # AI and OCR status and the scheme configuration are tabs of System
     assert not at.exception and "Not connected" in " ".join(m.value for m in at.markdown)
-    go(at, "Scheme Configuration")
     assert at.success and "valid" in at.success[0].value
 
 
@@ -134,14 +135,14 @@ def test_citizen_reply_shows_on_tracking_page_and_case_worker_verifies_it_in_the
 def test_unassigned_case_is_not_exposed_in_case_details_even_after_submission(case):
     app_id, worker, _ = case
     at = open_app(APP_FILE, "CASE_WORKER", 60, user_id=worker)
-    go(at, "Case Details")
+    go(at, "Case Workspace")
     assert not at.exception
-    assert app_id not in at.selectbox[0].options
-    at.session_state["case_id"] = app_id
-    at.run()
-    assert not at.exception
-    assert at.selectbox[0].value != app_id
-    # After claiming, the assigned worker sees it in Case Details, while the other worker does not.
+    picker = lambda a: a.selectbox(key="cw_case")  # noqa: E731
+    assert app_id not in picker(at).options
+    # Asking for an unassigned case directly never shows its record: at most the offer to take it.
+    at = open_app(APP_FILE, "CASE_WORKER", 60, user_id=worker, state={"page": "Case Workspace", "cw_case": app_id})
+    assert not at.exception and "Case record" not in [t.label for t in at.tabs]
+    # After claiming, the assigned worker sees its record, while the other worker cannot open it.
     db = database.connect(database.DATABASE_PATH)
     cases.claim(db, worker, app_id)
     other_worker = db.execute(
@@ -149,8 +150,48 @@ def test_unassigned_case_is_not_exposed_in_case_details_even_after_submission(ca
     ).fetchone()[0]
     db.close()
     at_owner = open_app(APP_FILE, "CASE_WORKER", 60, user_id=worker)
-    go(at_owner, "Case Details")
-    assert app_id in at_owner.selectbox[0].options
+    go(at_owner, "Case Workspace")
+    assert app_id in picker(at_owner).options
     at_other = open_app(APP_FILE, "CASE_WORKER", 60, user_id=other_worker)
-    go(at_other, "Case Details")
-    assert app_id not in at_other.selectbox[0].options
+    go(at_other, "Case Workspace")
+    assert app_id not in picker(at_other).options
+    # Asked for directly, the other worker's case still does not open.
+    at_other = open_app(APP_FILE, "CASE_WORKER", 60, user_id=other_worker,
+                        state={"page": "Case Workspace", "cw_case": app_id})
+    assert not at_other.exception and picker(at_other).value != app_id
+    assert not any(app_id in m.value for m in at_other.markdown)
+
+
+def _open_in_applications(at, app_id):
+    """Filter the supervisor's Applications list to one case and select its row."""
+    go(at, "Applications")
+    at.text_input(key="sup_search").input(app_id).run()
+    table = at.dataframe[0]
+    assert app_id in table.value["Application"].tolist()
+    at.session_state["sup_apps_table"] = {"selection": {"rows": [0], "columns": [], "cells": []}}
+    at.run()
+
+
+def test_supervisor_opens_an_application_from_the_list_and_goes_to_decide_it(case):
+    app_id, worker, _ = case
+    db = database.connect(database.DATABASE_PATH)
+    cases.claim(db, worker, app_id)
+    rec = cases.submit_recommendation(db, worker, app_id, "ESCALATION", "Needs a supervisor", "The documents disagree on the date.")
+    at = open_app(APP_FILE, "SUPERVISOR", 60, user_id=db.execute("SELECT MIN(user_id) FROM users WHERE role = 'SUPERVISOR'").fetchone()[0])
+    db.close()
+    _open_in_applications(at, app_id)
+    assert not at.exception and any(s.value == f"Application {app_id}" for s in at.subheader)
+    assert at.session_state["sup_open_app"] == app_id
+    click(at, "sup_open_review")  # "Decide the escalation" opens the evidence and decision form
+    assert not at.exception and at.title[0].value == "Reviews" and at.session_state["review_rec"] == rec
+    assert any("Needs a supervisor" in m.value for m in at.markdown)
+
+
+def test_supervisor_opens_an_unowned_application_and_goes_to_assign_it(case):
+    app_id, _, _ = case
+    at = open_app(APP_FILE, "SUPERVISOR", 60)
+    _open_in_applications(at, app_id)
+    assert not at.exception and not [b for b in at.button if b.key == "sup_open_review"]
+    click(at, "sup_open_assign")
+    assert not at.exception and at.title[0].value == "Assign Cases"
+    assert at.selectbox[0].value == app_id  # the chosen application is already filled in

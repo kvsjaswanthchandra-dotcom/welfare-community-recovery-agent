@@ -16,6 +16,7 @@ from src.ui_components import (
     ai_not_run_panel, ai_panel, badge, empty_state, human_panel, page_header, priority_badge_html,
     rule_panel, stat_cards,
 )
+from src.display_names import clean
 from src.ui import show_table
 
 SEVERITY_TONE = {"PROBLEM": "terracotta", "WARNING": "gold", "INFO": "stone"}
@@ -80,6 +81,20 @@ def render_my_cases(db, user_id: int) -> None:
     q = cases.queue(db, user_id)
     stat_cards([("Assigned to me", len(q["mine"])), ("Unassigned and open", len(q["unassigned"])),
                 ("Waiting for supervisor", sum(1 for r in q["mine"] if r["waiting_for_supervisor"]))])
+    queue_tab, search_tab, actions_tab = st.tabs(["My queue", "Search and filter", "Recovery actions"])
+    from src import dashboard_pages
+    with actions_tab:
+        dashboard_pages.render_actions(db, user_id)
+    with search_tab:
+        if q["mine"]:
+            dashboard_pages.render_queue_search(db, user_id)
+        else:
+            empty_state("No application is assigned to you.", "Take one in the My queue tab.")
+    with queue_tab:
+        _my_queue(db, user_id, q)
+
+
+def _my_queue(db, user_id: int, q: dict) -> None:
     st.subheader("Assigned to me")
     if not q["mine"]:
         empty_state("No application is assigned to you.", "Take one from the list below.")
@@ -158,7 +173,7 @@ def _documents_tab(db, user_id, application_id, file) -> None:
              + " · AI: " + ("connected" if ai_service.is_connected() else "not connected"))
     if not file["files"]:
         empty_state("No uploaded files for this application.",
-                    "Older demo records only have recorded document details, not files.")
+                    "Older sample records only have recorded document details, not files.")
     for f in file["files"]:
         with st.container(border=True, key=f"file_{f['file_id']}"):
             st.markdown(f"**{f['required_type'].replace('_', ' ').title()}** · {f['original_name']} · "
@@ -308,7 +323,9 @@ def _replies_section(db, user_id, application_id, file) -> None:
             if r["citizen_note"]:
                 st.caption(f"Citizen's note: {r['citizen_note']}")
             if r["status"] == "SUBMITTED":
-                note = st.text_area("Your verification note (required)", key=f"outnote_{r['response_id']}")
+                note = st.text_area("Your verification note (required, at least 10 characters)", key=f"outnote_{r['response_id']}",
+                                    placeholder="Example: The new land record shows the full name and the same survey number, so it is accepted.",
+                                    help=REASON_HELP)
                 b = st.columns([1, 1, 3])
                 for col, outcome, label in ((b[0], "ACCEPTED", "Accept"), (b[1], "NOT_ACCEPTED", "Not accepted")):
                     if col.button(label, key=f"out_{outcome}_{r['response_id']}", type="primary" if outcome == "ACCEPTED" else "secondary"):
@@ -355,6 +372,12 @@ def _recommend_tab(db, user_id, application_id, file) -> None:
                     st.rerun()
 
 
+REASON_HELP = ("Write what you checked and why you decided this, in one or two sentences. It is saved permanently "
+               "in the history and read by the supervisor (and by the citizen where the box says so). "
+               "Words like \"ok\" or \"done\" are not enough: at least 10 characters are required.")
+ISSUE_REASON_EXAMPLE = ("Example (resolved): Phoned the applicant on 14 Dec; the delay was a missing income certificate, "
+                        "which is now uploaded.  Example (waive): Duplicate of the P1 delay issue on this stage.")
+
 ISSUE_STATUS_LABEL = {"OPEN": "Open", "AWAITING_VERIFICATION": "Fix waiting for your check"}
 ISSUE_EVENT_LABEL = {"ISSUE_AWAITING_VERIFICATION": "Fix detected, waiting for a check",
                      "ISSUE_VERIFIED_RESOLVED": "Verified as resolved", "ISSUE_WAIVED": "Waived",
@@ -364,18 +387,20 @@ ISSUE_EVENT_LABEL = {"ISSUE_AWAITING_VERIFICATION": "Fix detected, waiting for a
 def _issue_row(db, user_id: int, issue: dict) -> None:
     """One open issue with the case worker's verification controls. Python detects; a person decides."""
     waiting = issue["status"] == "AWAITING_VERIFICATION"
-    st.markdown(f"{priority_badge_html(issue['priority'])} **{issue['title']}** · "
-                f"{ISSUE_STATUS_LABEL.get(issue['status'], issue['status'])} — {issue['evidence']}",
+    st.markdown(f"{priority_badge_html(issue['priority'])} **{clean(issue['title'])}** · "
+                f"{ISSUE_STATUS_LABEL.get(issue['status'], issue['status'])} — {clean(issue['evidence'])}",
                 unsafe_allow_html=True)
     choices = {"RESOLVE": "Verified: resolved", "WAIVE": "Waive (not needed)"}
     if waiting:
         choices["REOPEN"] = "Not fixed: reopen"
     with st.expander("Verify this issue", expanded=False):
         with st.form(f"verify_issue_{issue['issue_id']}", clear_on_submit=True):
+            # No preselected outcome: the form clears even after a refused submit, so a default
+            # would let a second click record "resolved" without the worker choosing it.
             outcome = st.radio("Outcome", list(choices), format_func=choices.get, horizontal=True,
-                               key=f"vi_outcome_{issue['issue_id']}")
-            note = st.text_area("Reason (required)", key=f"vi_note_{issue['issue_id']}",
-                                placeholder="What you checked and why.")
+                               key=f"vi_outcome_{issue['issue_id']}", index=None)
+            note = st.text_area("Reason (required, at least 10 characters)", key=f"vi_note_{issue['issue_id']}",
+                                placeholder=ISSUE_REASON_EXAMPLE, help=REASON_HELP)
             if st.form_submit_button("Record outcome", type="primary"):
                 if _guard(lambda: cases.verify_issue(db, user_id, issue["issue_id"], outcome, note)):
                     st.success("Recorded.")
@@ -394,7 +419,7 @@ def render_workspace(db, user_id: int) -> None:
     if application_id is None:
         return empty_state("You have no assigned case.", "Take one from My Cases.")
     if cases.assignee(db, application_id) is None:
-        st.warning("This application has no case worker yet. Take it to record notes and findings.")
+        st.info("This application has no case worker yet. Take it to record notes and findings.")
         if st.button("Take this case", key="take_here"):
             if _guard(lambda: cases.claim(db, user_id, application_id)):
                 st.rerun()
@@ -404,11 +429,12 @@ def render_workspace(db, user_id: int) -> None:
     open_issues = [i for i in file["case"]["issues"] if i["status"] in ("OPEN", "AWAITING_VERIFICATION")]
     stat_cards([("Stage", app["current_stage"]), ("Open issues", len(open_issues)),
                 ("Files uploaded", len(file["files"])), ("Findings to review", sum(1 for f in file["findings"] if f["review_status"] == "PROPOSED"))])
-    tab_names = ["Overview", "Documents and findings", "Previous cases", "Notes", "Message to citizen", "Recommend"]
+    tab_names = ["Overview", "Documents and findings", "Case record", "Previous cases", "Notes", "Message to citizen",
+                 "Recommend"]
     wanted_tab = st.session_state.pop("cw_tab", "Overview")
     tabs = st.tabs(tab_names, default=wanted_tab if wanted_tab in tab_names else "Overview")
     with tabs[0]:
-        st.markdown(f"**{app['application_id']}** · {app['scheme_id']} · applicant {app['applicant']} · {app['district']}")
+        st.markdown(clean(f"**{app['application_id']}** · {app['scheme_id']} · applicant {app['applicant']} · {app['district']}"))
         rule_panel("Open issues found by the Python monitor",
                    "; ".join(f"{i['priority']} {i['title']}" for i in open_issues) or "No open issues.")
         for i in open_issues:
@@ -423,12 +449,15 @@ def render_workspace(db, user_id: int) -> None:
     with tabs[1]:
         _documents_tab(db, user_id, application_id, file)
     with tabs[2]:
-        _similar_tab(db, user_id, application_id)
+        from src import dashboard_pages
+        dashboard_pages.render_case_record(db, user_id, application_id)
     with tabs[3]:
-        _notes_tab(db, user_id, application_id, file)
+        _similar_tab(db, user_id, application_id)
     with tabs[4]:
-        _correction_tab(db, user_id, application_id, file)
+        _notes_tab(db, user_id, application_id, file)
     with tabs[5]:
+        _correction_tab(db, user_id, application_id, file)
+    with tabs[6]:
         _recommend_tab(db, user_id, application_id, file)
 
 
@@ -445,11 +474,12 @@ def render_reviews(db, user_id: int) -> None:
     for r in pending:
         with st.container(border=True, key=f"pend_{r['rec_id']}"):
             cols = st.columns([5, 2])
-            cols[0].markdown(f"**{r['kind_label']}** · {r['application_id']} · {r['stage']}  \n{r['summary']}  \n"
-                             f"From {r['author']} · {r['submitted']}" + (" · partly drafted with AI" if r["ai_assisted"] else ""))
+            cols[0].markdown(clean(f"**{r['kind_label']}** · {r['application_id']} · {r['stage']}  \n{r['summary']}  \n"
+                                   f"From {r['author']} · {r['submitted']}") + (" · partly drafted with AI" if r["ai_assisted"] else ""))
             if cols[1].button("Review evidence", key=f"review_{r['rec_id']}"):
                 st.session_state["review_rec"] = r["rec_id"]
-                st.session_state["page_supervisor"] = "Evidence Review"
+                st.session_state["page_supervisor"] = "Reviews"
+                st.session_state["sup_review_tab"] = "Evidence and decision"
                 st.rerun()
 
 
@@ -507,7 +537,9 @@ def render_evidence(db, user_id: int) -> None:
     st.subheader("Your decision")
     st.caption("A written reason is required. Your decision and reason are stored permanently and cannot be edited.")
     with st.form("decision_form"):
-        reason = st.text_area("Reason (at least 10 characters)", key="decision_reason")
+        reason = st.text_area("Reason (at least 10 characters)", key="decision_reason", help=REASON_HELP,
+                              placeholder="Example: The replacement document resolves the name mismatch and the stage "
+                                          "delay is explained, so the escalation is approved.")
         b = st.columns(3)
         pressed = [b[0].form_submit_button("Approve", type="primary"), b[1].form_submit_button("Reject"),
                    b[2].form_submit_button("Return to case worker")]
@@ -534,7 +566,7 @@ def render_assign(db, user_id: int) -> None:
                                     "('SUBMITTED', 'ACTIVE') ORDER BY application_id")]
     with st.form("assign_form"):
         application_id = st.selectbox("Application", ids, key="assign_app")
-        worker = st.selectbox("Case worker", workers, format_func=lambda w: w["name"], key="assign_worker")
+        worker = st.selectbox("Case worker", workers, format_func=lambda w: clean(w["name"]), key="assign_worker")
         if st.form_submit_button("Assign"):
             if _guard(lambda: decisions.assign_case(db, user_id, application_id, worker["user_id"])):
                 st.success("Assigned.")

@@ -62,7 +62,7 @@ def render_dashboard(db, user_id: int) -> None:
             right.button("Track", key=f"track_{app['application_id']}", on_click=go_to,
                          args=("Track Application", app["application_id"]))
             if app["open_fixes"]:
-                st.warning(f"{app['open_fixes']} thing(s) to fix on this application.")
+                st.info(f"{app['open_fixes']} thing(s) to fix on this application.")
 
     st.subheader("Latest updates")
     if summary["latest_updates"]:
@@ -161,7 +161,7 @@ def render_new_application(db, user_id: int) -> None:
     profile = svc.get_profile(db, user_id)
     existing = svc.list_applications(db, user_id)
     if existing:
-        st.warning(f"You already have {len(existing)} application(s). Submit another only if "
+        st.info(f"You already have {len(existing)} application(s). Submit another only if "
                    "you mean to.")
 
     today = date.fromisoformat(demo_date())
@@ -251,7 +251,7 @@ def render_track(db, user_id: int) -> None:
     track = svc.track_application(db, user_id, application_id)
 
     cols = st.columns(3)
-    cols[0].metric("Current stage", track["current_stage"], border=True)
+    cols[0].metric("Current stage", track["current_stage"].replace("_", " "), border=True)
     cols[1].metric("Status", track["application_status"].replace("_", " ").title(), border=True)
     cols[2].metric("In this stage since", track["stage_entered"] or "—", border=True)
     st.caption(DISCLAIMER)
@@ -291,7 +291,7 @@ def render_checklist(db, user_id: int) -> None:
     if not checklist["to_fix"]:
         st.success("Nothing needs to be fixed on this application right now.")
     else:
-        st.warning(f"{len(checklist['to_fix'])} thing(s) need your attention.")
+        st.info(f"{len(checklist['to_fix'])} thing(s) need your attention.")
     for item in checklist["to_fix"]:
         with st.container(border=True):
             st.markdown(f"☐ **{item['title']}**" + (f" · {item['item']}" if item["item"] else ""))

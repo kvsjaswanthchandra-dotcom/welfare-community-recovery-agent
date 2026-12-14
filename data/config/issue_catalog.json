@@ -66,7 +66,7 @@
     "next_action": "Check the stage history and correct the dates."
   },
   "WF_STAGE_OVERDUE": {
-    "title": "The application has passed the demo limit for this stage",
+    "title": "The application has passed the time limit for this stage",
     "priority": "P2",
     "owner": "FROM_RECORD",
     "next_action": "Follow up with the recorded owner. If none is recorded, investigate."

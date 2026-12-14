@@ -38,6 +38,8 @@ def staff_applicant(db, role: str, user_id: int, page: str | None = None) -> Non
             application_id = st.session_state.get("case_id")
         else:
             application_id = st.session_state.get("cw_case") or st.session_state.get("case_id")
+    elif role == "SUPERVISOR" and page == "Applications" and st.session_state.get("sup_open_app"):
+        application_id = st.session_state["sup_open_app"]
     elif role == "SUPERVISOR":
         rec = st.session_state.get("review_rec")
         row = db.execute("SELECT application_id FROM recommendations WHERE rec_id = ?", (rec,)).fetchone() if rec else None

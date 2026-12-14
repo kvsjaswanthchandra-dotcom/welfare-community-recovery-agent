@@ -14,15 +14,17 @@ import streamlit as st
 from src import ai_service, application_service as apps, citizen_service as svc
 from src import correction_service as corr, eligibility, profile_service as ps, upload_service as up
 from src import citizen_ai, citizen_doc_ui, citizen_documents, sidebar_info
-from src import demo_documents, doc_verification_ui, document_verification, sample_fill
+from src import demo_documents, display_names, doc_verification_ui, document_verification, sample_fill
 from src.dashboard_data import demo_date
 from src.schemes import UnknownScheme, load_scheme_config
 from src.ui_components import (ai_not_run_panel, ai_panel, badge, e, empty_state, page_header,
                                rule_panel, stat_cards, timeline_html)
 
 PAGE_KEY = "citizen_page"
-NAV_ITEMS = ["Home", "Explore Schemes", "My Profile", "Check Eligibility", "New Application",
-             "My Applications", "Track Application", "My Messages"]
+NAV_ITEMS = ["Home", "Explore Schemes", "My Profile", "Check Eligibility", "My Applications",
+             "Track Application", "My Messages"]
+# Pages opened from inside another page, not from the menu. The menu highlights their parent.
+SUB_PAGES = {"New Application": "My Applications"}
 APP_STEPS = ["Personal", "Household & income", "Scheme details", "Documents", "Review & submit"]
 STATE_BADGE = {eligibility.SATISFIED: ("Satisfied", "forest"),
                eligibility.NOT_SATISFIED: ("Not satisfied", "terracotta"),
@@ -44,7 +46,13 @@ PORTAL_CSS = """
 .st-key-portal_header button { border-color:rgba(241,233,216,.45) !important; background:transparent !important; }
 .st-key-portal_header button:hover { background:rgba(241,233,216,.14) !important; }
 .st-key-portal_header .brand { margin:0; }
-.portal-who { text-align:right; font-size:.85rem; opacity:.9; padding-top:.5rem; }
+/* Line up the brand, the signed-in name and the button on one centre line. */
+.st-key-portal_header [data-testid="stHorizontalBlock"] { align-items:center; }
+.st-key-portal_header [data-testid="stColumn"] > div { justify-content:center; }
+.st-key-portal_header [data-testid="stMarkdownContainer"],
+.st-key-portal_header [data-testid="stMarkdownContainer"] p { margin:0 !important; padding:0; }
+.st-key-portal_header .stButton button { min-height:2.5rem; }
+.portal-who { text-align:right; font-size:.85rem; opacity:.9; line-height:1.3; }
 [data-testid="stSidebarUserContent"] { min-height:calc(100vh - 3rem); display:flex; flex-direction:column; }
 [data-testid="stSidebarUserContent"] > [data-testid="stVerticalBlock"] { flex:1 1 auto; display:flex; flex-direction:column; }
 .st-key-sidebar_bottom { margin-top:auto; padding-top:.6rem; }
@@ -55,8 +63,6 @@ PORTAL_CSS = """
   font-weight:600; margin:.1rem 0 .2rem; }
 .scheme-group { color:var(--stone); font-size:.85rem; margin-bottom:.4rem; }
 .mini-list { margin:.2rem 0 .5rem; padding-left:1.1rem; font-size:.88rem; }
-.notice { background:#FEF3D2; border:1px solid #F5D88A; border-radius:10px; padding:.6rem .9rem;
-  font-size:.85rem; color:#6B4A00; margin:.4rem 0 .9rem; }
 .crit-row { display:grid; grid-template-columns:minmax(0,2.2fr) minmax(0,1.5fr) minmax(0,1.3fr) auto;
   gap:.6rem; padding:.55rem 0; border-bottom:1px solid var(--border); align-items:center; font-size:.9rem; }
 .crit-row.head { font-size:.75rem; text-transform:uppercase; letter-spacing:.05em; color:var(--stone);
@@ -107,7 +113,7 @@ def _fv(key: str) -> str:
 
 
 def _sample_button(label: str, key: str, action) -> None:
-    """Demonstration only: one click fills the empty boxes with sample details and saves them."""
+    """Sample data only: one click fills the empty boxes with sample details and saves them."""
     if not demo_documents.enabled():
         return
     if st.button(label, key=key, icon=":material/auto_fix_high:",
@@ -120,10 +126,6 @@ def _sample_button(label: str, key: str, action) -> None:
         st.session_state["sample_fill_v"] = st.session_state.get("sample_fill_v", 0) + 1
         st.session_state["citizen_notice"] = "Sample details filled in. Check them and change anything you like."
         st.rerun()
-
-
-def _notice() -> None:
-    st.markdown(f'<div class="notice">{e(load_scheme_config().notice)}</div>', unsafe_allow_html=True)
 
 
 def _schemes() -> dict[str, dict]:
@@ -146,7 +148,7 @@ def _profile_gate(db, user_id: int) -> dict | None:
     profile = ps.get_profile(db, user_id)
     if profile["complete"]:
         return profile
-    st.warning("Please complete your profile first. Eligibility checks and applications use it, "
+    st.info("Please complete your profile first. Eligibility checks and applications use it, "
                "so you only type your details once.")
     st.button("Complete My Profile", key="gate_profile", icon=":material/person:",
               on_click=go, args=("My Profile",))
@@ -174,7 +176,7 @@ def render_header(name: str, leave) -> None:
         brand, who, back = st.columns([4, 2.6, 1.6], vertical_alignment="center")
         brand.markdown('<div class="brand"><span class="brand-mark">WR</span><div>'
                        '<div class="brand-name">Welfare Application &amp; Recovery Agent</div>'
-                       '<div class="brand-sub">Citizen portal (demonstration)</div></div></div>',
+                       '<div class="brand-sub">Citizen portal</div></div></div>',
                        unsafe_allow_html=True)
         who.markdown(f'<div class="portal-who">Signed in as <strong>{e(name)}</strong></div>',
                      unsafe_allow_html=True)
@@ -189,12 +191,13 @@ NAV_ICONS = {"Home": ":material/home:", "Explore Schemes": ":material/search:", 
 
 
 def render_sidebar(db, user_id: int, current: str, sign_out) -> None:
-    """Left sidebar: the eight pages on top, profile summary, Edit Profile and Sign Out at the bottom."""
+    """Left sidebar: the menu pages on top, profile summary, Edit Profile and Sign Out at the bottom."""
     with st.sidebar:
         st.markdown('<p class="nav-label">Menu</p>', unsafe_allow_html=True)
         for item in NAV_ITEMS:
             st.button(item, key=f"nav_citizen_{item}", icon=NAV_ICONS[item], width="stretch",
-                      type="primary" if item == current else "tertiary", on_click=go, args=(item,))
+                      type="primary" if item == SUB_PAGES.get(current, current) else "tertiary",
+                      on_click=go, args=(item,))
         with st.container(key="sidebar_bottom"):
             st.divider()
             sidebar_info.citizen_profile(db, user_id)
@@ -250,8 +253,8 @@ def render_home(db, user_id: int) -> None:
                 st.markdown(f"**{e(item['title'])}**")
                 st.caption(item["detail"])
                 if item["kind"] == "draft":
-                    st.button("Continue draft", key=f"home_draft_{i}", on_click=go,
-                              args=("New Application",), kwargs={"draft": item["draft_id"]})
+                    st.button("Continue draft", key=f"home_draft_{i}", on_click=_resume,
+                              args=(item["draft_id"],))
                 else:
                     st.button("Open tracking", key=f"home_fix_{i}", on_click=go,
                               args=("Track Application",), kwargs={"app": item["application_id"]})
@@ -265,7 +268,6 @@ def render_home(db, user_id: int) -> None:
             st.caption(u["when"])
 
     st.subheader("Explore schemes")
-    _notice()
     _scheme_summary_cards()
     _ai_status_panel(db, user_id)
 
@@ -276,7 +278,7 @@ def _ai_status_panel(db, user_id: int) -> None:
     with st.expander("AI connection: " + status["label"]):
         st.caption(f"Provider: {status['provider_label']} · Model: {status['model']}" + (f" · key from {status['key_source']}" if status["key_source"] else ""))
         if not status["configured"]:
-            st.warning(status["how_to_connect"])
+            st.info(status["how_to_connect"])
             return
         st.caption("Last successful AI call: " + (status["last_success"] or "none yet"))
         if status["last_error"]:
@@ -301,12 +303,11 @@ def _scheme_detail(scheme_id: str) -> None:
     st.button("Back to all schemes", key="detail_back", icon=":material/arrow_back:",
               on_click=go, args=("Explore Schemes",), kwargs={"scheme_detail": None})
     page_header(d["name"], d["purpose"], eyebrow="Scheme details")
-    _notice()
     left, right = st.columns(2, gap="large")
     with left:
         st.markdown("**Who it is meant for**")
         st.write(d["intended_group"])
-        st.markdown("**Basic eligibility (demonstration criteria)**")
+        st.markdown("**Basic eligibility criteria**")
         st.markdown("".join(f"- {c['criterion']}\n" for c in d["criteria"]))
         restrictions = load_scheme_config().schemes[scheme_id].restrictions
         if restrictions:
@@ -317,8 +318,8 @@ def _scheme_detail(scheme_id: str) -> None:
         st.markdown("".join(f"- {doc['label']}\n" for doc in d["documents"]))
         st.markdown("**Stages after you apply**")
         st.markdown("".join(f"- {s['stage']}\n" for s in d["stages"]))
-        st.caption("Time limits shown elsewhere are demonstration limits, not promises.")
-    with st.expander("Demonstration assumptions"):
+        st.caption("Time limits shown elsewhere are configured targets, not promises.")
+    with st.expander("Assumptions behind these criteria"):
         st.markdown("".join(f"- {a}\n" for a in d["demo_assumptions"]))
     one, two, _ = st.columns([1.3, 1.3, 3])
     one.button("Check eligibility", key="detail_elig", type="primary", width="stretch",
@@ -331,9 +332,8 @@ def render_schemes(db, user_id: int) -> None:
     detail = st.session_state.get("citizen_scheme_detail")
     if detail:
         return _scheme_detail(detail)
-    page_header("Explore Schemes", "Three demonstration schemes. Read about each one, then check "
-                "whether you appear to meet the basic criteria.", eyebrow="Schemes")
-    _notice()
+    page_header("Explore Schemes", "Read about each scheme, then check whether you appear to meet "
+                "the basic criteria.", eyebrow="Schemes")
     columns = st.columns(3, gap="medium")
     for column, s in zip(columns, _schemes().values()):
         with column.container(border=True):
@@ -373,7 +373,7 @@ def render_profile(db, user_id: int) -> None:
     if st.session_state.pop("citizen_profile_saved", False):
         st.success("Profile saved.")
     st.caption("Do not enter Aadhaar, PAN or bank numbers. They are not needed here.")
-    _sample_button("Fill with sample details (demonstration)", "fill_profile",
+    _sample_button("Fill with sample details", "fill_profile",
                    lambda: sample_fill.fill_profile(db, user_id))
     notice = st.session_state.pop("citizen_notice", None)
     if notice:
@@ -383,6 +383,8 @@ def render_profile(db, user_id: int) -> None:
     band_codes = [b["code"] for b in bands]
     sectors = list(ps.LIVELIHOOD_LABELS)
     districts = ps.districts() + [ps.OTHER_DISTRICT]
+    if profile.get("district") in ps.LEGACY_OTHER_DISTRICTS:  # keep an older saved value selectable
+        districts.append(profile["district"])
 
     def index(options, value):
         return options.index(value) if value in options else None
@@ -406,7 +408,8 @@ def render_profile(db, user_id: int) -> None:
         a, b = st.columns(2)
         city = a.text_input("Village or city", profile["city_village"], key=_fv("pf_city"))
         district = b.selectbox("District", districts, index=index(districts, profile["district"]),
-                               placeholder="Choose a district", key=_fv("pf_district"))
+                               placeholder="Choose a district", key=_fv("pf_district"),
+                               format_func=display_names.district)
         a, b = st.columns(2)
         a.text_input("State", profile["state"], disabled=True, key=_fv("pf_state"))
         pin = b.text_input("PIN code", profile["pin_code"], max_chars=6, key=_fv("pf_pin"))
@@ -468,7 +471,6 @@ def _show_result(db, user_id: int, check: dict) -> None:
                 f'<div>{e(check["note"])}</div>'
                 f'<div class="crit-sub">{e(check["scheme_name"])} &middot; checked {e(check["checked_at"][:10])}'
                 f' &middot; scheme version {e(check["scheme_version"])}</div></div>', unsafe_allow_html=True)
-    _notice()
     st.markdown(_criteria_html(check), unsafe_allow_html=True)
     rule_panel("How this result was decided", "Each criterion is compared with the rules in the "
                "approved scheme configuration. Missing or unsure answers are shown as Unknown, never guessed.")
@@ -517,7 +519,7 @@ def _ai_section(db, user_id: int, check: dict) -> None:
 
 def _check_actions(check: dict) -> None:
     if check["outcome"] == eligibility.NOT_MET:
-        st.warning("Some criteria are not satisfied. You can still apply: a person reviews every "
+        st.info("Some criteria are not satisfied. You can still apply: a person reviews every "
                    "application. This screening is not an official decision.")
     a, b, _ = st.columns([1.4, 1.4, 3])
     a.button("Start application", key="check_apply", type="primary", width="stretch", on_click=go,
@@ -527,16 +529,15 @@ def _check_actions(check: dict) -> None:
 
 
 def render_eligibility(db, user_id: int) -> None:
-    page_header("Check Eligibility", "Find out whether you appear to meet the basic demonstration "
+    page_header("Check Eligibility", "Find out whether you appear to meet the basic "
                 "criteria. This is a screening, not a decision.", eyebrow="Eligibility")
-    _notice()
     if _profile_gate(db, user_id) is None:
         return
     scheme_id = _scheme_picker("Scheme", "elig_scheme")
     questions = eligibility.screening_questions(scheme_id)
     previous = (eligibility.latest_check(db, user_id, scheme_id) or {}).get("answers", {})
     st.caption("Age, district, livelihood and income are taken from your saved profile.")
-    _sample_button("Fill with sample answers and check (demonstration)", f"fill_elig_{scheme_id}",
+    _sample_button("Fill with sample answers and check", f"fill_elig_{scheme_id}",
                    lambda: sample_fill.fill_eligibility(db, user_id, scheme_id))
     notice = st.session_state.pop("citizen_notice", None)
     if notice:
@@ -590,33 +591,23 @@ def _start(db, user_id: int, scheme_id: str) -> None:
 
 
 def _pick_draft(db, user_id: int) -> str | None:
-    """Choose what to work on: resume a draft or start a new one."""
-    page_header("New Application", "Start an application for one of the demonstration schemes. "
-                "Your answers are saved as a draft, so you can stop and come back.", eyebrow="Apply")
-    drafts = apps.list_drafts(db, user_id)
-    if drafts:
-        st.subheader("Continue a draft")
-        for d in drafts:
-            with st.container(border=True):
-                st.markdown(f"**{e(d['scheme_name'])}** &middot; {e(d['draft_id'])}")
-                st.caption(f"Last saved {d['updated_at'].replace('T', ' ')}")
-                a, b, _ = st.columns([1, 1, 4])
-                a.button("Continue", key=f"resume_{d['draft_id']}", type="primary", width="stretch",
-                         on_click=lambda i=d["draft_id"]: st.session_state.update(citizen_draft=i, citizen_step=0))
-                if b.button("Discard", key=f"discard_{d['draft_id']}", width="stretch"):
-                    apps.discard_draft(db, user_id, d["draft_id"])
-                    st.rerun()
-    st.subheader("Start a new application")
-    _notice()
-    taken = {d["scheme_id"] for d in drafts}
+    """Start a new application: choose a scheme. Schemes with a saved draft offer to continue it."""
+    st.button("Back to My Applications", key="new_back", icon=":material/arrow_back:", type="tertiary",
+              on_click=go, args=("My Applications",))
+    page_header("Start a new application", "Choose a scheme. Your answers are saved as a draft, so you can "
+                "stop and come back.", eyebrow="Apply")
+    drafts = {d["scheme_id"]: d for d in apps.list_drafts(db, user_id)}
     for s in _schemes().values():
-        if s["scheme_id"] in taken:
-            continue
+        draft = drafts.get(s["scheme_id"])
         with st.container(border=True):
-            st.markdown(f'**{e(s["name"])}**', unsafe_allow_html=True)
+            st.markdown(f'**{e(s["name"])}**' + (f" {badge('Draft saved', 'stone')}" if draft else ""),
+                        unsafe_allow_html=True)
             st.caption(s["short_purpose"])
             a, b, _ = st.columns([1.3, 1.3, 3])
-            if a.button("Start application", key=f"start_{s['scheme_id']}", type="primary", width="stretch"):
+            if draft:
+                a.button("Continue draft", key=f"start_{s['scheme_id']}", type="primary", width="stretch",
+                         on_click=_resume, args=(draft["draft_id"],))
+            elif a.button("Start application", key=f"start_{s['scheme_id']}", type="primary", width="stretch"):
                 _start(db, user_id, s["scheme_id"])
                 st.rerun()
             b.button("Check eligibility first", key=f"first_{s['scheme_id']}", width="stretch",
@@ -624,12 +615,18 @@ def _pick_draft(db, user_id: int) -> str | None:
     return None
 
 
+def _resume(draft_id: str) -> None:
+    """Button action: reopen a saved draft. The step is worked out when the page draws (the first
+    step that still needs something). The same draft record is used, so no second one is made."""
+    go("New Application", draft=draft_id, step="resume")
+
+
 def _field_widget(field, scheme, config, value: str, key: str, profile: dict):
     if field.type == "choice":
         options = apps._field_choices(field, scheme, config, profile)
         labels = ps.LIVELIHOOD_LABELS if field.choices_from == "scheme.allowed_sectors" else {}
         return st.selectbox(field.label, options, index=options.index(value) if value in options else None,
-                            format_func=lambda o: labels.get(o, o.replace("_", " ").title() if o.isupper() else o),
+                            format_func=lambda o: labels.get(o, o.replace("_", " ").title() if o.isupper() else display_names.clean(o)),
                             placeholder="Choose one", key=key) or ""
     if field.type == "number":
         try:
@@ -648,7 +645,7 @@ def _step_form(db, user_id: int, draft: dict, step: int, scheme, config, profile
     common_fields = {f.key: f for f in config.common.applicant_fields}
     collected = {"common": dict(form["common"]), "scheme": dict(form["scheme"])}
 
-    _sample_button("Fill with sample details (demonstration)", f"fill_step_{did}_{step}",
+    _sample_button("Fill with sample details", f"fill_step_{did}_{step}",
                    lambda: sample_fill.fill_draft(db, user_id, did, step))
     with st.form(f"step_{did}_{step}"):
         if step == 0:
@@ -697,8 +694,21 @@ def _upload_and_check(db, user_id: int, did: str, rtype: str, rule, filename: st
     before = up.current_files(db, user_id, did).get(rtype)
     previous = ((document_verification.citizen_review(db, user_id, before["file_id"]) or {}).get("fields")
                 if before else None)
-    with st.spinner("Checking the document: reading the text, the kind of document and the details…"):
+    with st.status("Uploading and checking your document…", expanded=True) as status:
+        bar = st.progress(10, text="1 of 3 · Checking the file type, size and content")
+        try:
+            up.check_file(filename, data)  # fast safety checks first, so a bad file is refused at once
+        except up.InvalidUpload:
+            pass  # upload_and_scan refuses it again and returns the message shown on the card
+        else:
+            bar.progress(40, text="2 of 3 · Reading the text and recognising the kind of document")
         result = document_verification.upload_and_scan(db, user_id, did, rtype, filename, data)
+        if result["saved"]:
+            bar.progress(100, text="3 of 3 · Compared with your application")
+            status.update(label="Document checked", state="complete")
+        else:
+            bar.progress(100, text="The file was refused")
+            status.update(label="The file was refused", state="error")
     if not result["saved"]:
         st.session_state[f"scan_refused_{did}_{rtype}"] = result["problem"]
     else:
@@ -709,10 +719,10 @@ def _upload_and_check(db, user_id: int, did: str, rtype: str, rule, filename: st
 
 
 def _sample_picker(db, user_id: int, did: str, rtype: str, rule, collect) -> None:
-    """Demonstration only: upload a ready-made synthetic sample instead of choosing a file."""
+    """Sample data only: upload a ready-made synthetic sample instead of choosing a file."""
     options = demo_documents.choices(db, user_id, did, rtype)
     expect = {o["key"]: o for o in options}
-    with st.expander("No file at hand? Use a sample document (demonstration)", icon=":material/description:"):
+    with st.expander("No file at hand? Use a sample document"):
         st.caption("Fictional samples made for your application. A sample is uploaded and checked exactly like a "
                    "real file; nothing is decided in advance.")
         pick = st.selectbox("Sample", list(expect), key=f"sample_pick_{did}_{rtype}",
@@ -751,7 +761,7 @@ def _step_documents(db, user_id: int, draft: dict, scheme) -> None:
     counters = st.session_state.setdefault("citizen_upload_counter", {})
     missing = [r for r in scheme.required_documents if r not in current]
     if missing and demo_documents.enabled() and st.button(
-            "Upload correct samples for all missing documents (demonstration)", key=f"fill_docs_{did}",
+            "Upload correct samples for all missing documents", key=f"fill_docs_{did}",
             icon=":material/auto_fix_high:", help="Fictional sample files, each checked exactly like a real upload."):
         with st.spinner("Uploading and checking the sample documents…"):
             for rtype in missing:
@@ -786,6 +796,12 @@ def _step_documents(db, user_id: int, draft: dict, scheme) -> None:
                 _file_preview(db, user_id, {**current[rtype], "file_id": current[rtype]["file_id"]})
                 doc_verification_ui.citizen_result_card(
                     db, document_verification.citizen_review(db, user_id, current[rtype]["file_id"]))
+            earlier = up.earlier_files(db, user_id, did, rtype)
+            if earlier:
+                with st.expander(f"Earlier uploads ({len(earlier)}), kept for the record"):
+                    for f in earlier:
+                        st.caption(f"{f['name']} · uploaded {f['uploaded_at'][:16].replace('T', ' ')} · "
+                                   + ("replaced" if f["status"] == "REPLACED" else "removed"))
             refused = st.session_state.pop(f"scan_refused_{did}_{rtype}", None)
             if refused:
                 doc_verification_ui.citizen_result_card(db, None, refused)
@@ -813,7 +829,7 @@ def _step_documents(db, user_id: int, draft: dict, scheme) -> None:
     for b in gate["blocked"]:
         st.error(f"Before you continue: {b}")
     if gate["pending"]:
-        st.warning("Waiting for manual verification by a case worker: " + ", ".join(gate["pending"])
+        st.info("Waiting for manual verification by a case worker: " + ", ".join(gate["pending"])
                    + ". You can continue and submit.")
     back, save, nxt = st.columns([1, 1, 1.4])
 
@@ -860,10 +876,10 @@ def _step_review(db, user_id: int, draft: dict, scheme, config, profile: dict) -
     if check is None:
         st.info("You have not run the eligibility screening for this scheme. You can still apply.")
     elif check["outcome"] != eligibility.PRELIMINARY_SATISFIED:
-        st.warning(f"Your latest screening says: {check['outcome_text']}. You can still submit, and a person "
+        st.info(f"Your latest screening says: {check['outcome_text']}. You can still submit, and a person "
                    "will review it. This screening is not an official decision.")
     for w in result["warnings"]:
-        st.warning(w)
+        st.info(w)
     for problem in result["errors"]:
         st.error(problem)
     agree = st.checkbox("I confirm that the information is correct. I understand that I cannot edit it "
@@ -909,12 +925,18 @@ def render_new_application(db, user_id: int) -> None:
         return st.rerun()
     config, scheme, profile = load_scheme_config(), load_scheme_config().schemes[draft["scheme_id"]], ps.get_profile(db, user_id)
     step = st.session_state.get("citizen_step", 0)
+    if step == "resume" or not isinstance(step, int):
+        progress = apps.draft_progress(db, user_id, draft)
+        step = progress["resume_step"] if progress["percent"] < 100 else 4
+        st.session_state["citizen_step"] = step
     page_header(scheme.name, f"Draft {draft_id}. Your answers are saved when you press a button below.", eyebrow="New application")
     notice = st.session_state.pop("citizen_notice", None)
     if notice:
         st.success(notice)
     _stepper(step)
-    st.button("Close draft", key="close_draft", icon=":material/close:", on_click=lambda: st.session_state.pop("citizen_draft", None))
+    st.button("Back to My Applications", key="close_draft", icon=":material/arrow_back:",
+              help="Your saved answers stay in the draft. Use Save draft first to keep what you typed on this step.",
+              on_click=go, args=("My Applications",), kwargs={"draft": None})
     if step in (0, 1, 2):
         _step_form(db, user_id, draft, step, scheme, config, profile)
     elif step == 3:
@@ -942,35 +964,96 @@ def _withdraw_control(db, user_id: int, application_id: str, prefix: str) -> Non
                 st.rerun()
 
 
+DASH_STATE = {"DRAFT": ("Draft", "stone", "edit_note"),
+              "CORRECTION_REQUIRED": ("Correction required", "terracotta", "error"),
+              "PENDING_REVIEW": ("Pending manual review", "gold", "person_search"),
+              "IN_PROGRESS": ("Submitted", "forest", "hourglass_top"),
+              "CLOSED": ("Closed", "stone", "task_alt"),
+              "WITHDRAWN": ("Withdrawn", "stone", "undo")}
+DASH_FILTERS = {"All": None, "Drafts": {"DRAFT"}, "Action needed": {"CORRECTION_REQUIRED"},
+                "Under review": {"PENDING_REVIEW", "IN_PROGRESS"}, "Closed": {"CLOSED", "WITHDRAWN"}}
+DASH_CSS = """<style>
+.app-row { display:flex; align-items:center; gap:.9rem; }
+.app-ico { flex:0 0 auto; display:inline-flex; align-items:center; justify-content:center; width:2.6rem; height:2.6rem;
+  border-radius:12px; font-family:'Material Symbols Rounded'; font-size:1.4rem; }
+.app-ico.stone { background:#E8EEF8; color:#334155; } .app-ico.terracotta { background:#FDE2E2; color:#B42323; }
+.app-ico.gold { background:#FEF0CC; color:#9A6400; } .app-ico.forest { background:#DBEAFE; color:#1E40AF; }
+.app-name { font-weight:650; color:var(--forest-deep); font-size:1.02rem; }
+.app-meta { color:var(--stone); font-size:.82rem; }
+.app-next { font-size:.88rem; color:var(--charcoal); margin-top:.35rem; }
+.app-next b { color:var(--forest-deep); }
+.st-key-apps_new button { min-height:2.8rem; font-weight:600; }
+</style>"""
+
+
+def _app_card(row: dict, db, user_id: int) -> None:
+    text, tone, icon = DASH_STATE[row["state"]]
+    with st.container(border=True, key=f"app_card_{row['id']}"):
+        info, action = st.columns([3.2, 1.1], vertical_alignment="center")
+        info.markdown(f'<div class="app-row"><span class="app-ico {tone}">{icon}</span><div>'
+                      f'<div class="app-name">{e(row["scheme_name"])} {badge(text, tone)}</div>'
+                      f'<div class="app-meta">{e(row["id"])} · {e(row["detail"])}</div></div></div>'
+                      f'{_progress(row["percent"])}'
+                      f'<div class="app-next"><b>Next:</b> {e(row["next_action"])}</div>',
+                      unsafe_allow_html=True)
+        with action:
+            if row["kind"] == "draft":
+                st.button("Continue", key=f"apps_resume_{row['id']}", type="primary", width="stretch",
+                          icon=":material/play_arrow:", on_click=_resume, args=(row["id"],))
+                with st.popover("Discard", width="stretch"):
+                    st.caption("This deletes the draft and its uploaded files from your list. It cannot be undone.")
+                    if st.button("Yes, discard this draft", key=f"discard_{row['id']}"):
+                        apps.discard_draft(db, user_id, row["id"])
+                        st.session_state["citizen_notice"] = f"Draft {row['id']} was discarded."
+                        st.rerun()
+            else:
+                urgent = row["state"] == "CORRECTION_REQUIRED"
+                st.button("Fix now" if urgent else "Track", key=f"apps_track_{row['id']}",
+                          type="primary" if urgent else "secondary", width="stretch",
+                          icon=":material/build:" if urgent else ":material/timeline:",
+                          on_click=go, args=("Track Application",), kwargs={"app": row["id"]})
+
+
 def render_applications(db, user_id: int) -> None:
-    page_header("My Applications", "Everything you have started or submitted.", eyebrow="Applications")
+    """The application dashboard: drafts and submitted applications, their state and next step."""
+    st.markdown(DASH_CSS, unsafe_allow_html=True)
+    head, new = st.columns([3, 1.2], vertical_alignment="bottom")
+    with head:
+        page_header("My Applications", "Your drafts and submitted applications, what state each one is in "
+                    "and what to do next.", eyebrow="Applications")
+    with new, st.container(key="apps_new"):
+        st.button("Start new application", key="apps_new_button", type="primary", icon=":material/add:",
+                  width="stretch", on_click=go, args=("New Application",), kwargs={"draft": None})
     notice = st.session_state.pop("citizen_notice", None)
     if notice:
         st.success(notice)
-    drafts, mine = apps.list_drafts(db, user_id), apps.list_my_applications(db, user_id)
-    if not drafts and not mine:
-        empty_state("You have no applications yet.", "Explore the schemes and start one when you are ready.")
+    rows = apps.application_overview(db, user_id)
+    if not rows:
+        empty_state("You have no applications yet.", "Start a new application, or explore the schemes first.")
         st.button("Explore Schemes", key="apps_explore", on_click=go, args=("Explore Schemes",))
         return
+    count = lambda states: sum(r["state"] in states for r in rows)  # noqa: E731
+    stat_cards([("Drafts", count({"DRAFT"})), ("Correction required", count({"CORRECTION_REQUIRED"})),
+                ("Pending manual review", count({"PENDING_REVIEW"})),
+                ("Submitted", count({"IN_PROGRESS", "PENDING_REVIEW", "CORRECTION_REQUIRED"})),
+                ("Closed", count({"CLOSED", "WITHDRAWN"}))])
+    choice = st.segmented_control("Show", list(DASH_FILTERS), default="All", key="apps_filter",
+                                  label_visibility="collapsed") or "All"
+    wanted = DASH_FILTERS[choice]
+    shown = [r for r in rows if wanted is None or r["state"] in wanted]
+    drafts = [r for r in shown if r["kind"] == "draft"]
+    submitted = [r for r in shown if r["kind"] == "application"]
+    submitted.sort(key=lambda r: ["CORRECTION_REQUIRED", "PENDING_REVIEW", "IN_PROGRESS", "CLOSED", "WITHDRAWN"].index(r["state"]))
     if drafts:
         st.subheader("Drafts")
-        for d in drafts:
-            with st.container(border=True):
-                st.markdown(f"**{e(d['scheme_name'])}** {badge('Draft', 'stone')}", unsafe_allow_html=True)
-                st.caption(f"{d['draft_id']} · last saved {d['updated_at'].replace('T', ' ')}")
-                st.button("Continue", key=f"apps_resume_{d['draft_id']}", type="primary", on_click=go,
-                          args=("New Application",), kwargs={"draft": d["draft_id"], "step": 0})
-    st.subheader("Submitted")
-    for a in mine:
-        with st.container(border=True):
-            tone = STATUS_TONE.get(a["application_status"], "stone")
-            st.markdown(f"**{e(a['scheme_name'])}** {badge(STATUS_TEXT.get(a['application_status'], a['application_status']), tone)}",
-                        unsafe_allow_html=True)
-            st.caption(f"{a['application_id']} · submitted {a['application_date']} · stage: {a['current_stage']}"
-                       + (f" · {a['open_fixes']} thing(s) to fix" if a["open_fixes"] else ""))
-            st.button("Track", key=f"apps_track_{a['application_id']}", on_click=go,
-                      args=("Track Application",), kwargs={"app": a["application_id"]})
-
+        for row in drafts:
+            _app_card(row, db, user_id)
+    if submitted:
+        st.subheader("Submitted applications")
+        for row in submitted:
+            _app_card(row, db, user_id)
+    if not shown:
+        empty_state("Nothing in this view.", "Choose another filter above.")
 
 
 OUTCOME_TEXT = {"SUBMITTED": ("A case worker is checking your document", "gold"),
@@ -989,8 +1072,10 @@ def _reply_control(db, user_id: int, application_id: str, correction_id: int) ->
     if mine and mine[0]["status"] in ("SUBMITTED", "ACCEPTED"):
         return
     types = corr.replaceable_types(db, user_id, correction_id)
+    flagged = corr.suggested_type(db, user_id, correction_id)
     with st.form(f"reply_form_{correction_id}", clear_on_submit=True):
-        rtype = st.selectbox("Which document are you replacing?", types, format_func=lambda t: t.replace("_", " ").title())
+        rtype = st.selectbox("Which document are you replacing?", types, format_func=lambda t: t.replace("_", " ").title(),
+                             index=types.index(flagged) if flagged in types else 0)
         upload = st.file_uploader("New file (PDF, JPG or PNG)", type=["pdf", "jpg", "jpeg", "png"], key=f"reply_file_{correction_id}")
         note = st.text_input("Short note (optional)", max_chars=300, key=f"reply_note_{correction_id}")
         if st.form_submit_button("Send replacement document", type="primary"):
@@ -1042,7 +1127,7 @@ def render_track(db, user_id: int) -> None:
         empty_state("You have not submitted an application yet.")
         return
     ids = [a["application_id"] for a in mine]
-    names = {a["application_id"]: f"{a['application_id']} · {a['scheme_name']}" for a in mine}
+    names = {a["application_id"]: display_names.clean(f"{a['application_id']} · {a['scheme_name']}") for a in mine}
     wanted = st.session_state.pop("citizen_app", None)
     if wanted in ids:
         st.session_state["track_pick"] = wanted

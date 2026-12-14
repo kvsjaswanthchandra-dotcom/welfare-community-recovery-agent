@@ -165,7 +165,7 @@ def test_submission_saves_everything_in_one_go(db):
     assert "DOCUMENTS_PENDING_CASE_WORKER_REVIEW" in events
     details = apps.submitted_details(db, a["user_id"], app_id)
     assert details["eligibility_screening"]["outcome"] == eligibility.PRELIMINARY_SATISFIED
-    assert details["scheme"]["version"] == "1.2" and "typed by the citizen" in details["note"]
+    assert details["scheme"]["version"] == "1.3" and "typed by the citizen" in details["note"]
 
 
 def test_submitted_application_is_frozen_against_profile_changes_and_edits(db):
@@ -315,7 +315,7 @@ def test_tracking_uses_real_events_and_marks_unreached_stages_honestly(db):
     a = new_citizen(db)
     app_id = apps.submit_draft(db, a["user_id"], ready_farm_draft(db, a["user_id"]))
     t = apps.application_timeline(db, a["user_id"], app_id)
-    assert t["scheme_name"] == "Demo Farmer Support Scheme" and t["can_withdraw"]
+    assert t["scheme_name"] == "Farmer Support Scheme" and t["can_withdraw"]
     real = [i for i in t["timeline"] if i["when"] != "Not reached yet"]
     assert [i["title"] for i in real] == ["Moved to Submitted"] and real[0]["state"] == "current"
     upcoming = [i["title"] for i in t["timeline"] if i["when"] == "Not reached yet"]

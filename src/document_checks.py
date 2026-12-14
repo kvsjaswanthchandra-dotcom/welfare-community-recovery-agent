@@ -56,7 +56,7 @@ def check_documents(
             if age > valid_for:
                 add("DOC_EXPIRED", required_type,
                     f"{actual_type} issued on {document['issue_date']} is {age} days old. "
-                    f"The demo validity is {valid_for} days.")
+                    f"The accepted validity is {valid_for} days.")
 
         # The names themselves are personal data, so they are left out of the evidence.
         # Documents that carry no name (name_must_match false) are not compared.

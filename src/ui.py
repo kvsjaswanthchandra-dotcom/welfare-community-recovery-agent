@@ -7,6 +7,7 @@ src/ui_components.py. Nothing here reads the database.
 import pandas as pd
 import streamlit as st
 
+from src.display_names import clean_rows
 from src.theme import CSS
 
 PRIORITY_BADGE = {"P1": "● P1 Urgent", "P2": "● P2 High", "P3": "● P3 Normal", "P4": "● P4 Low"}
@@ -42,6 +43,9 @@ NAV_ICONS = {
     "Case Details": ":material/description:",
     "Recovery Actions": ":material/task_alt:",
     "All Applications": ":material/folder_open:",
+    "Applications": ":material/folder_open:",
+    "Reviews": ":material/rule:",
+    "System": ":material/monitor_heart:",
     "Overdue / Escalated Cases": ":material/schedule:",
     "Workload Monitoring": ":material/groups:",
     "Audit Logs": ":material/history:",
@@ -72,7 +76,9 @@ def inject_css() -> None:
 
 
 def page_header(title: str, caption: str | None = None) -> None:
-    st.title(title)
+    from src.ui_components import page_titles_on
+    if page_titles_on():
+        st.title(title)
     if caption:
         st.caption(caption)
 
@@ -89,8 +95,9 @@ def empty_state(message: str) -> None:
     st.info(message)
 
 
-def show_table(rows: list[dict], **options) -> None:
-    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch", **options)
+def show_table(rows: list[dict], **options):
+    """A table. Returns Streamlit's result, so a table shown with on_select can report the chosen row."""
+    return st.dataframe(pd.DataFrame(clean_rows(rows)), hide_index=True, width="stretch", **options)
 
 
 def metric_row(items: list[tuple[str, object]]) -> None:

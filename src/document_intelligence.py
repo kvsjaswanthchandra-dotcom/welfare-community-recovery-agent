@@ -264,11 +264,11 @@ def compare(ocr: dict, fields: dict, *, required_type: str, applicant_name: str,
         issued = date.fromisoformat(read_date)
         if issued > as_of:
             found.append(_finding("PYTHON", "DATE_IN_FUTURE", "PROBLEM",
-                                  "The date read from the document is after today's demo date.",
+                                  "The date read from the document is after today's date.",
                                   "issue_date", f"on or before {as_of}", read_date))
         elif valid_for_days is not None and (as_of - issued).days > valid_for_days:
             found.append(_finding("PYTHON", "DOCUMENT_EXPIRED", "PROBLEM",
-                                  f"The document is {(as_of - issued).days} days old. The demonstration "
+                                  f"The document is {(as_of - issued).days} days old. The accepted "
                                   f"limit is {valid_for_days} days.", "issue_date",
                                   f"within {valid_for_days} days", read_date))
 

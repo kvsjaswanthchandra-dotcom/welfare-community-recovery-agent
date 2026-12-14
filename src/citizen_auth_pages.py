@@ -24,10 +24,10 @@ def render_entry(db: sqlite3.Connection, leave) -> None:
     with middle:
         st.markdown('<div class="brand" style="margin-bottom:.8rem"><span class="brand-mark">WR</span>'
                     '<div><div class="brand-name" style="color:#142B4A">Citizen portal</div>'
-                    '<div class="brand-sub" style="color:#64748B">Welfare Recovery · demonstration'
+                    '<div class="brand-sub" style="color:#64748B">Welfare Application &amp; Recovery Agent'
                     '</div></div></div>', unsafe_allow_html=True)
         page_header("Welcome", "Create an account or sign in to find schemes and track "
-                               "your applications. Everything here is fictional demo data.")
+                               "your applications. All schemes, people and documents here are fictional sample data.")
         sign_in_tab, sign_up_tab = st.tabs(["Sign in", "Sign up"])
 
         with sign_in_tab:

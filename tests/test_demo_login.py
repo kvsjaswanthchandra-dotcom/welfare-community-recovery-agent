@@ -57,7 +57,7 @@ def test_choosing_a_demo_account_fills_the_form_and_signs_in(seeded_file, role):
     picker = next(s for s in at.selectbox if s.key == f"demo_pick_{role}")
     login_key, password_key = FIELDS[role]
     assert at.text_input(key=login_key).value == ""
-    login = [o for o in picker.options if "·" in o][0]
+    assert picker.options[1] != picker.options[0]  # staff options show the name only; citizens add the mobile number
     picker.select_index(1).run()
     assert not at.exception
     chosen = at.selectbox(key=f"demo_pick_{role}").value

@@ -85,6 +85,17 @@ def replaceable_types(db, user_id: int, correction_id: int) -> list[str]:
         "AND status = 'UPLOADED' ORDER BY required_type", (row["application_id"], user_id))]
 
 
+def suggested_type(db, user_id: int, correction_id: int) -> str | None:
+    """The document a case worker most recently asked to replace (or rejected) on this application,
+    so the reply form can start on it. Only a suggestion: the citizen can still pick another."""
+    row = _own_verified_correction(db, user_id, correction_id)
+    flagged = db.execute(
+        "SELECT required_type FROM document_reviews WHERE application_id = ? AND owner_user_id = ? "
+        "AND status IN ('REPLACEMENT_REQUESTED', 'REJECTED') ORDER BY decided_at DESC, review_id DESC LIMIT 1",
+        (row["application_id"], user_id)).fetchone()
+    return flagged[0] if flagged and flagged[0] in replaceable_types(db, user_id, correction_id) else None
+
+
 def submit_reply(db: sqlite3.Connection, user_id: int, correction_id: int, required_type: str,
                  filename: str, data: bytes, note: str = "") -> int:
     """Citizen: upload a replacement for one submitted document, in answer to a verified message."""

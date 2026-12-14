@@ -5,7 +5,7 @@ import pytest
 from src import application_service as apps, database, demo_documents as demo, document_verification as dv
 from src.citizen_service import AccessDenied
 from src.validation import PROJECT_ROOT
-from tests.nav import go, open_app
+from tests.nav import go, open_new_application, open_app
 from tests.portal_helpers import new_citizen, ready_farm_draft
 from tests.test_staff_workflow import db, no_key  # noqa: F401  (fixtures)
 
@@ -87,7 +87,7 @@ def test_use_this_sample_button_on_the_documents_step(seeded_file):
     db.close()
     at = open_app(APP_FILE, "CITIZEN", 60, citizen)
     at.session_state["citizen_draft"], at.session_state["citizen_step"] = draft_id, 3
-    go(at, "New Application")
+    open_new_application(at)
     at.selectbox(key=f"sample_pick_{draft_id}_LAND_RECORD").set_value("land_ok").run()
     at.button(key=f"sample_use_{draft_id}_LAND_RECORD").click().run()
     assert not at.exception

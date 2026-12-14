@@ -197,7 +197,8 @@ def _field_choices(field, scheme, config, profile) -> list[str]:
     if field.choices:
         return list(field.choices)
     if field.choices_from == "common.district_choices":
-        return list(config.common.district_choices) + [profile_service.OTHER_DISTRICT]
+        return (list(config.common.district_choices) + [profile_service.OTHER_DISTRICT]
+                + [d for d in profile_service.LEGACY_OTHER_DISTRICTS if profile.get("district") == d])
     sectors = [s.value for s in scheme.allowed_sectors]
     # A citizen whose own livelihood is outside the scheme may still continue, with a warning.
     return sectors + ([profile["livelihood_sector"]] if profile["livelihood_sector"] not in sectors else [])
@@ -485,3 +486,92 @@ def application_timeline(db: sqlite3.Connection, user_id: int, application_id: s
             "can_withdraw": app["application_status"] in OPEN_STATUSES and stage_name not in TERMINAL_STAGES,
             "to_fix": citizen_service.get_fix_checklist(db, user_id, application_id)["to_fix"],
             "corrections": verified_corrections(db, user_id, application_id)}
+
+
+# --- the My Applications dashboard ------------------------------------------------------
+
+DRAFT_STEP_FIELDS = (("common", ("mobile", "district", "locality")),
+                     ("common", ("annual_household_income", "livelihood_sector")))
+
+
+def draft_progress(db: sqlite3.Connection, user_id: int, draft: dict) -> dict:
+    """How far a draft has got: percent of boxes filled and documents uploaded, and the first
+    step that still needs something (so "Continue" opens the right step). Reads only."""
+    scheme, form = get_scheme(draft["scheme_id"]), draft["form"]
+    steps = [[bool(_clean_text(form[part].get(key))) for key in keys] for part, keys in DRAFT_STEP_FIELDS]
+    steps.append([bool(_clean_text(form["scheme"].get(f.key))) for f in scheme.form_fields])
+    files = current_files(db, user_id, draft["draft_id"])
+    steps.append([rtype in files for rtype in scheme.required_documents])
+    filled = sum(sum(s) for s in steps)
+    total = sum(len(s) for s in steps) or 1
+    first_open = next((i for i, s in enumerate(steps) if not all(s)), len(steps))
+    return {"percent": round(100 * filled / total), "resume_step": first_open,
+            "documents_uploaded": sum(steps[-1]), "documents_required": len(steps[-1])}
+
+
+def _open_corrections(db: sqlite3.Connection, user_id: int, application_id: str) -> int:
+    """Verified correction requests the citizen has not yet answered (or whose answer was not accepted)."""
+    count = 0
+    for c in verified_corrections(db, user_id, application_id):
+        answered = db.execute("SELECT 1 FROM correction_responses WHERE correction_id = ? AND status IN "
+                              "('SUBMITTED', 'ACCEPTED')", (c["correction_id"],)).fetchone()
+        count += answered is None
+    return count
+
+
+def _stage_progress(scheme_id: str, stage: str | None) -> int:
+    stages = [s for s in get_scheme_rules(scheme_id)["stages"] if s != "REJECTED"]
+    if stage in TERMINAL_STAGES:
+        return 100
+    if stage not in stages:
+        return 0
+    return round(100 * (stages.index(stage) + 1) / len(stages))
+
+
+def application_overview(db: sqlite3.Connection, user_id: int) -> list[dict]:
+    """One row per draft and per submitted application of this citizen, for the dashboard.
+
+    state is one of DRAFT, CORRECTION_REQUIRED, PENDING_REVIEW, IN_PROGRESS, CLOSED, WITHDRAWN.
+    Everything comes from stored records and the Python rules; nothing is inferred by AI.
+    """
+    from src import document_verification  # imported here: it imports this module
+    rows = []
+    for d in list_drafts(db, user_id):
+        progress = draft_progress(db, user_id, d)
+        gate = document_verification.draft_gate(db, user_id, d["draft_id"])
+        if gate["blocked"]:
+            action = "Replace the document with a problem, then submit."
+        elif progress["percent"] < 100:
+            action = "Continue where you stopped."
+        else:
+            action = "Everything is filled in. Review and submit."
+        rows.append({"kind": "draft", "id": d["draft_id"], "scheme_name": d["scheme_name"],
+                     "state": "DRAFT", "percent": progress["percent"],
+                     "resume_step": progress["resume_step"] if progress["percent"] < 100 else 4,
+                     "detail": f"Last saved {d['updated_at'][:16].replace('T', ' ')} · "
+                               f"{progress['documents_uploaded']} of {progress['documents_required']} documents uploaded",
+                     "next_action": action, "blocked_documents": len(gate["blocked"])})
+    for a in list_my_applications(db, user_id):
+        app_id, status = a["application_id"], a["application_status"]
+        stage, _ = citizen_service._stage_of(db, app_id)
+        docs = document_verification.application_document_state(db, app_id)
+        corrections = _open_corrections(db, user_id, app_id) if status in OPEN_STATUSES else 0
+        fixes = a["open_fixes"] if status in OPEN_STATUSES else 0
+        if status == "WITHDRAWN_BY_APPLICANT":
+            state, action = "WITHDRAWN", "No action needed. You can apply again for this scheme."
+        elif status not in OPEN_STATUSES or stage in TERMINAL_STAGES:
+            state, action = "CLOSED", "No action needed. See the tracking page for the outcome."
+        elif corrections or fixes:
+            state = "CORRECTION_REQUIRED"
+            action = (f"{corrections + fixes} thing(s) to correct. Open the application to see what to fix.")
+        elif docs["pending"]:
+            state = "PENDING_REVIEW"
+            action = f"Nothing to do. A case worker is checking {docs['pending']} document(s) by hand."
+        else:
+            state, action = "IN_PROGRESS", "Nothing to do right now. We will message you if anything is needed."
+        rows.append({"kind": "application", "id": app_id, "scheme_name": a["scheme_name"], "state": state,
+                     "percent": _stage_progress(a["scheme_id"], stage),
+                     "detail": f"Submitted {a['application_date']} · stage: {a['current_stage']}",
+                     "next_action": action, "corrections": corrections + fixes,
+                     "pending_reviews": docs["pending"]})
+    return rows

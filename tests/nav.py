@@ -23,7 +23,8 @@ def main_buttons(at) -> list:
     return [b for b in at.button if not (b.key or "").startswith("nav_")]
 
 
-def open_app(app_file, role: str = "CASE_WORKER", timeout: int = 30, user_id: int | None = None):
+def open_app(app_file, role: str = "CASE_WORKER", timeout: int = 30, user_id: int | None = None,
+             state: dict | None = None):
     """Start the app already inside a role's workspace (as after pressing Enter).
 
     The user is signed in with a real server-side session. For staff the default user is the
@@ -46,4 +47,13 @@ def open_app(app_file, role: str = "CASE_WORKER", timeout: int = 30, user_id: in
         connection.close()
     if token:
         at.session_state["citizen_token" if role == "CITIZEN" else f"staff_token_{role}"] = token
+    for key, value in (state or {}).items():  # e.g. a page or case asked for before the first run
+        at.session_state[key] = value
+    return at.run()
+
+
+def open_new_application(at):
+    """New Application is not in the citizen menu: it opens from My Applications. Keeping any
+    draft and step already put in session state, open it directly (as the dashboard buttons do)."""
+    at.session_state["citizen_page"] = "New Application"
     return at.run()

@@ -27,7 +27,7 @@ DEMO_SETTINGS_PATH = PROJECT_ROOT / "data" / "config" / "demo_settings.json"
 
 PRIORITIES = ["P1", "P2", "P3", "P4"]
 OPEN_STATUSES = ("OPEN", "AWAITING_VERIFICATION")
-NOT_IN_DEMO_SET = "Not in the demo set"
+NOT_IN_DEMO_SET = "Not linked to a use case"
 NOT_RECORDED = "Not recorded"
 
 # The three choices of the issue status filter.

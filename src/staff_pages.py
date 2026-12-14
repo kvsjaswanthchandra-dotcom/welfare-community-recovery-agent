@@ -12,7 +12,7 @@ from src.ui import (
     empty_state, metric_row, page_header, priority_badge, show_table, status_badge,
 )
 
-NO_DATA = "The database has no applications yet. Load the demo data with `python -m src.seed`."
+NO_DATA = "The database has no applications yet. Load the sample data with `python -m src.seed`."
 
 
 # --- Supervisor ---------------------------------------------------------------------
@@ -170,9 +170,9 @@ def render_system_overview(db, user_id: int) -> None:
 
 
 def render_demo_clock(db, user_id: int) -> None:
-    page_header("Demo Clock", "All checks and sample dates are counted from this day.")
+    page_header("Reference Date", "All checks and sample dates are counted from this day.")
     c = svc.demo_clock(db, user_id)
-    metric_row([("Demo date", c["demo_date"]),
+    metric_row([("Reference date", c["demo_date"]),
                 ("Latest recorded stage event", c["latest_stage_event"] or "None")])
     if c["notice"]:
         st.caption(c["notice"])
@@ -214,8 +214,8 @@ def render_dataset(db, user_id: int) -> None:
 
 
 def render_demo_users(db, user_id: int) -> None:
-    page_header("Demo User Management",
-                "Demo sign-ins have no passwords. Adding or editing users is not implemented.")
+    page_header("User Accounts",
+                "Sample sign-in accounts. Adding or editing users is not implemented.")
     users = svc.list_demo_users(db, user_id)
     if not users:
         return empty_state("No users are recorded.")

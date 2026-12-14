@@ -1,10 +1,10 @@
 {
-  "config_version": "1.2",
+  "config_version": "1.3",
   "approval": {
     "status": "APPROVED",
     "approved_by": "Project owner (criteria proposal v1.2 and decisions of 2026-12-10)",
-    "approved_on": "2026-12-10",
-    "note": "Version 1.2 applies the criteria proposal in docs/SCHEME_CRITERIA_PROPOSAL.md with the owner's decisions: age bands 18-70 / 18-65 / 18-60; at most 10 workers (Small Business); at least 1 year in the activity (Livelihood); one open application or draft per citizen per scheme; applying is allowed when screening shows unmet criteria, with a warning; state name Telangana (demo). Scheme names now start with 'Demo'. Every version 1.1 criterion value, field and document is unchanged. Any further change must raise the version and be approved again. If status is not APPROVED, the eligibility engine and application forms must refuse to use this file."
+    "approved_on": "2026-12-14",
+    "note": "Version 1.3 (owner's request of 2026-12-14): the word 'Demo' is removed from the three scheme names. Nothing else changes: every criterion, value, field, document and district value is the same as version 1.2. Version 1.2 history: Version 1.2 applies the criteria proposal in docs/SCHEME_CRITERIA_PROPOSAL.md with the owner's decisions: age bands 18-70 / 18-65 / 18-60; at most 10 workers (Small Business); at least 1 year in the activity (Livelihood); one open application or draft per citizen per scheme; applying is allowed when screening shows unmet criteria, with a warning; state name Telangana (demo). Scheme names now start with 'Demo'. Every version 1.1 criterion value, field and document is unchanged. Any further change must raise the version and be approved again. If status is not APPROVED, the eligibility engine and application forms must refuse to use this file."
   },
   "notice": "These schemes and eligibility criteria are fictional demonstration assumptions for an internship prototype. They are not official government schemes or rules.",
   "legacy_schemes": {
@@ -163,9 +163,9 @@
   },
   "schemes": {
     "DEMO-FARM": {
-      "version": "1.2",
+      "version": "1.3",
       "published": true,
-      "name": "Demo Farmer Support Scheme",
+      "name": "Farmer Support Scheme",
       "icon": "agriculture",
       "short_purpose": "Support for small farming households.",
       "purpose": "Helps farming households with small landholdings apply for support and follow their application.",
@@ -355,9 +355,9 @@
       ]
     },
     "DEMO-BIZ": {
-      "version": "1.2",
+      "version": "1.3",
       "published": true,
-      "name": "Demo Small Business Support Scheme",
+      "name": "Small Business Support Scheme",
       "icon": "storefront",
       "short_purpose": "Support for people running a small business.",
       "purpose": "Helps small business owners and street vendors apply for support and follow their application.",
@@ -547,9 +547,9 @@
       ]
     },
     "DEMO-LIVE": {
-      "version": "1.2",
+      "version": "1.3",
       "published": true,
-      "name": "Demo Livelihood Assistance Scheme",
+      "name": "Livelihood Assistance Scheme",
       "icon": "handyman",
       "short_purpose": "Support for self-employed people, artisans and service workers.",
       "purpose": "Helps self-employed people, artisans and service workers apply for support and follow their application.",

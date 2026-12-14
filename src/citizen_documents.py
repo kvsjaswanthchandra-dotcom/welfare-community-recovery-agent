@@ -29,7 +29,7 @@ SEVERITY_STATUS = {"PROBLEM": FAIL, "WARNING": WARN, "INFO": INFO}
 
 # Plain help text per document type (a demonstration assumption, not an official list).
 DOCUMENT_GUIDE = {
-    "IDENTITY_PROOF": "A document that shows your name, for example a demonstration ID card. Do not upload a document showing a real Aadhaar, PAN or bank number.",
+    "IDENTITY_PROOF": "A document that shows your name, for example the sample ID card. Do not upload a document showing a real Aadhaar, PAN or bank number.",
     "INCOME_CERTIFICATE": "A recent income certificate or statement that shows your name, the yearly income and the date it was issued.",
     "LAND_RECORD": "A land or cultivation record (for example a land-holding or cultivation extract) showing the holder's name, the land area and the date. It is used only to compare with what you declared; it does not prove ownership.",
     "BUSINESS_PROOF": "A shop, vending or trade registration or licence that shows your name and the business activity.",
@@ -109,12 +109,12 @@ def declared_checks(rule, declared: dict, as_of: date) -> list[dict]:
         else:
             age = (as_of - issued).days
             if age < 0:
-                out.append(_item("DECLARED_DATE", "Issue date", FAIL, "The issue date is after today's demo date."))
+                out.append(_item("DECLARED_DATE", "Issue date", FAIL, "The issue date is after today's date."))
             elif rule.valid_for_days is not None and age > rule.valid_for_days:
                 out.append(_item("DECLARED_DATE", "Issue date", FAIL,
-                                 f"The document is {age} days old. The demonstration limit is {rule.valid_for_days} days. Consider a newer copy."))
+                                 f"The document is {age} days old. The accepted limit is {rule.valid_for_days} days. Consider a newer copy."))
             else:
-                out.append(_item("DECLARED_DATE", "Issue date", PASS, "Within the demonstration validity period."))
+                out.append(_item("DECLARED_DATE", "Issue date", PASS, "Within the accepted validity period."))
     return out
 
 

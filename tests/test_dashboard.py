@@ -182,8 +182,8 @@ def test_queue_row_shows_the_most_urgent_issue_and_hides_personal_details(db):
 
 def test_queue_page_filters_work_in_the_browser_app(seeded_file):
     app = open_app(APP_FILE, timeout=30)
-    go(app, "Application Queue")
-    assert not app.exception
+    go(app, "My Cases")  # the queue search is the "Search and filter" tab of My Cases
+    assert not app.exception and [t.label for t in app.tabs] == ["My queue", "Search and filter", "Recovery actions"]
     db = database.connect(seeded_file)
     try:
         with_open = len(data.list_queue(db, CASE_WORKER))
@@ -193,13 +193,13 @@ def test_queue_page_filters_work_in_the_browser_app(seeded_file):
     assert total_mine == 19
     assert any(f"**{with_open}** of {total_mine} applications" in m.value for m in app.markdown)
 
-    app.text_input[0].set_value("APP024").run()
+    app.text_input(key="queue_search").set_value("APP024").run()
     assert any(f"**1** of {total_mine}" in m.value for m in app.markdown)
     # An unassigned case (APP031) or another worker's case (APP047) must not appear.
-    app.text_input[0].set_value("APP031").run()
-    assert not app.exception and app.info and "No applications match" in app.info[0].value
-    app.text_input[0].set_value("APP047").run()
-    assert not app.exception and app.info and "No applications match" in app.info[0].value
+    app.text_input(key="queue_search").set_value("APP031").run()
+    assert not app.exception and any("No applications match" in x.value for x in app.info)
+    app.text_input(key="queue_search").set_value("APP047").run()
+    assert not app.exception and any("No applications match" in x.value for x in app.info)
 
 
 # --- C. case details ----------------------------------------------------------------
@@ -269,32 +269,31 @@ def test_case_hides_personal_details(db):
 
 def test_case_page_renders_every_application(seeded_file):
     app = open_app(APP_FILE, timeout=60)
-    go(app, "Case Details")
+    go(app, "Case Workspace")  # the full case record is the "Case record" tab of the workspace
     assert not app.exception
-    options = app.selectbox[0].options
+    options = app.selectbox(key="cw_case").options
     assert "APP001" not in options and "APP047" not in options  # unassigned and other worker excluded
     for application_id in ("APP024", "APP026", "APP028", "APP030"):
-        app.selectbox[0].set_value(application_id).run()
+        app.selectbox(key="cw_case").set_value(application_id).run()
         assert not app.exception, application_id
-        assert len(app.tabs) == 5
-    assert app.selectbox[0].value == "APP030"
+        labels = [t.label for t in app.tabs]
+        assert "Case record" in labels and {"Stage history", "Recovery actions"} <= set(labels)
+    assert app.selectbox(key="cw_case").value == "APP030"
 
 
 def test_queue_button_target_opens_that_case(seeded_file):
     from src import dashboard_pages
     app = open_app(APP_FILE, "CASE_WORKER", 30)
-    app.session_state["page"] = "Case Details"
-    app.session_state["case_id"] = "APP024"  # assigned to caseworker 1
+    app.session_state["page"] = "Case Workspace"
+    app.session_state["cw_case"] = "APP024"  # assigned to caseworker 1
     app.run()
-    assert not app.exception and app.selectbox[0].value == "APP024"
+    assert not app.exception and app.selectbox(key="cw_case").value == "APP024"
     assert callable(dashboard_pages.open_case)
 
-    # An unassigned case (APP033) or another worker's case (APP047) cannot be opened via session state.
-    for forbidden in ("APP033", "APP047"):
-        app.session_state["case_id"] = forbidden
-        app.run()
-        assert not app.exception
-        assert app.selectbox[0].value != forbidden
+    # Another worker's case (APP047) cannot be opened, even when asked for directly.
+    app = open_app(APP_FILE, "CASE_WORKER", 30, state={"page": "Case Workspace", "cw_case": "APP047"})
+    assert not app.exception
+    assert app.selectbox(key="cw_case").value != "APP047" and "APP047" not in app.selectbox(key="cw_case").options
 
 
 # --- D. recovery actions ------------------------------------------------------------
@@ -328,8 +327,8 @@ def test_action_filters(db):
 
 def test_actions_page_renders_and_filters(seeded_file):
     app = open_app(APP_FILE, timeout=30)
-    go(app, "Recovery Actions")
-    assert not app.exception
+    go(app, "My Cases")  # the list is the "Recovery actions" tab of My Cases
+    assert not app.exception and "Recovery actions" in [t.label for t in app.tabs]
     db = database.connect(seeded_file)
     try:
         mine_total = len(data.list_actions(db, CASE_WORKER))
@@ -341,20 +340,20 @@ def test_actions_page_renders_and_filters(seeded_file):
     assert "next milestone" not in " ".join(c.value for c in app.caption).lower()
     assert any("Case Workspace" in b.label and "Recommend" in b.label for b in app.button)
 
-    app.text_input[0].set_value("APP024").run()
+    app.text_input(key="act_search").set_value("APP024").run()
     assert any(f"of {mine_total} actions shown" in m.value for m in app.markdown)
     # Other worker's case (APP047) must not appear.
-    app.text_input[0].set_value("APP047").run()
-    assert not app.exception and "No recovery actions match" in app.info[0].value
+    app.text_input(key="act_search").set_value("APP047").run()
+    assert not app.exception and any("No recovery actions match" in i.value for i in app.info)
 
     # Navigation button jumps to Case Workspace with Recommend target.
-    next(b for b in app.button if "Recommend" in b.label).click().run()
+    next(b for b in app.button if b.key == "actions_go_workspace_empty").click().run()
     assert not app.exception and app.title[0].value == "Case Workspace"
 
 
 def test_every_page_loads_without_an_error(seeded_file):
     app = open_app(APP_FILE, timeout=60)
-    for page in ("Overview", "Application Queue", "Case Details", "Recovery Actions"):
+    for page in ("Overview", "My Cases", "Case Workspace", "Document Reviews"):
         go(app, page)
         assert not app.exception, page
         assert not app.error, page
