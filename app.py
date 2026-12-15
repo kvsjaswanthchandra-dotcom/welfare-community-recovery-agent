@@ -1,32 +1,33 @@
 
 import streamlit as st
 import pandas as pd
+import uuid
 from datetime import date, timedelta
 
-from src.models import Application, ApplicationStatus, LivelihoodSector
-from src.database import test_database_connection
-
+from src.database import (
+    get_supabase_client,
+    test_database_connection,
+    save_applicant,
+    save_application,
+    get_applicants,
+    get_applications,
+)
 
 # --------------------------------------------------
 # PAGE CONFIGURATION
 # --------------------------------------------------
 
 st.set_page_config(
-    page_title="Welfare Recovery Assistant",
-    page_icon="🏛️",
+    page_title="Welfare Community Recovery Assistant",
+    page_icon="🤝",
     layout="wide"
 )
 
-st.title("🏛️ Welfare Community Recovery Assistant")
-st.caption(
-    "Welfare application monitoring | Synthetic demonstration data only"
-)
-
-STALLED_DAYS = 30
-
+st.title("🤝 Welfare Community Recovery Assistant")
+st.caption("Stalled Application Recovery Assistant")
 
 # --------------------------------------------------
-# SUPABASE CONNECTION TEST
+# DATABASE CONNECTION
 # --------------------------------------------------
 
 st.sidebar.subheader("Database Connection")
@@ -38,167 +39,8 @@ except Exception as error:
     st.sidebar.error("Database connection failed.")
     st.sidebar.code(str(error))
 
-
 # --------------------------------------------------
-# SAMPLE DATA
-# --------------------------------------------------
-
-def create_demo_applications():
-
-    today = date.today()
-
-    sample_records = [
-        ("APP001", "DEMO001", "Demo Applicant 1",
-         LivelihoodSector.AGRICULTURE, 120000,
-         "Andhra Pradesh", "Document Verification", 45,
-         ApplicationStatus.ACTIVE, "BANK_PENDING"),
-
-        ("APP002", "DEMO002", "Demo Applicant 2",
-         LivelihoodSector.SMALL_BUSINESS, 180000,
-         "Telangana", "Bank Verification", 60,
-         ApplicationStatus.ACTIVE, "PENDING"),
-
-        ("APP003", "DEMO003", "Demo Applicant 3",
-         LivelihoodSector.LIVESTOCK_DAIRY, 95000,
-         "Karnataka", "Application Review", 10,
-         ApplicationStatus.SUBMITTED, "VERIFIED"),
-
-        ("APP004", "DEMO004", "Demo Applicant 4",
-         LivelihoodSector.STREET_VENDOR, 85000,
-         "Andhra Pradesh", "Final Approval", 5,
-         ApplicationStatus.ACTIVE, "VERIFIED"),
-
-        ("APP005", "DEMO005", "Demo Applicant 5",
-         LivelihoodSector.ARTISAN_HANDICRAFT, 110000,
-         "Tamil Nadu", "Document Verification", 75,
-         ApplicationStatus.ACTIVE, "DOCUMENT_REQUIRED"),
-
-        ("APP006", "DEMO006", "Demo Applicant 6",
-         LivelihoodSector.SELF_EMPLOYED, 150000,
-         "Kerala", "Application Review", 15,
-         ApplicationStatus.CLOSED, "VERIFIED"),
-
-        ("APP007", "DEMO007", "Demo Applicant 7",
-         LivelihoodSector.HOME_BASED, 90000,
-         "Andhra Pradesh", "Bank Verification", 50,
-         ApplicationStatus.ACTIVE, "BANK_PENDING"),
-
-        ("APP008", "DEMO008", "Demo Applicant 8",
-         LivelihoodSector.SERVICE_WORKER, 200000,
-         "Telangana", "Application Review", 3,
-         ApplicationStatus.SUBMITTED, "VERIFIED"),
-    ]
-
-    applications = []
-
-    for record in sample_records:
-
-        (
-            app_id, applicant_id, name, sector,
-            income, district, stage, days, status,
-            bank_status
-        ) = record
-
-        application = Application(
-            application_id=app_id,
-            applicant_id=applicant_id,
-            name=name,
-            date_of_birth=date(1990, 1, 1),
-            livelihood_sector=sector,
-            annual_household_income=income,
-            mobile="9000000000",
-            district=district,
-            application_date=today - timedelta(days=days + 20),
-            current_stage=stage,
-            last_stage_update_date=today - timedelta(days=days),
-            application_status=status,
-            scheme_id="DEMO-SCHEME-001",
-            bank_reference=None,
-            ifsc_reference=None,
-            bank_account_status=bank_status
-        )
-
-        applications.append(application)
-
-    return applications
-
-
-if "applications" not in st.session_state:
-    st.session_state.applications = create_demo_applications()
-
-
-# --------------------------------------------------
-# DATA PROCESSING
-# --------------------------------------------------
-
-def get_application_data():
-
-    rows = []
-
-    for app in st.session_state.applications:
-
-        days_pending = (
-            date.today() - app.last_stage_update_date
-        ).days
-
-        is_stalled = (
-            app.application_status in [
-                ApplicationStatus.SUBMITTED,
-                ApplicationStatus.ACTIVE
-            ]
-            and days_pending >= STALLED_DAYS
-        )
-
-        rows.append({
-            "Application ID": app.application_id,
-            "Applicant": app.name,
-            "Sector": app.livelihood_sector.value,
-            "District": app.district,
-            "Income": app.annual_household_income,
-            "Stage": app.current_stage,
-            "Status": app.application_status.value,
-            "Last Updated": str(app.last_stage_update_date),
-            "Days Pending": days_pending,
-            "Stalled": "Yes" if is_stalled else "No",
-            "Bank Status": app.bank_account_status or "Unknown"
-        })
-
-    return pd.DataFrame(rows)
-
-
-# --------------------------------------------------
-# RECOVERY RECOMMENDATIONS
-# --------------------------------------------------
-
-def recovery_recommendation(app):
-
-    days = (
-        date.today() - app.last_stage_update_date
-    ).days
-
-    if days < STALLED_DAYS:
-        return "Continue routine monitoring"
-
-    if app.bank_account_status == "BANK_PENDING":
-        return "Verify bank account details"
-
-    if app.bank_account_status == "DOCUMENT_REQUIRED":
-        return "Request missing documents"
-
-    if app.current_stage == "Document Verification":
-        return "Review pending documents"
-
-    if app.current_stage == "Bank Verification":
-        return "Contact bank verification team"
-
-    if app.current_stage == "Application Review":
-        return "Escalate application for review"
-
-    return "Refer to the responsible welfare officer"
-
-
-# --------------------------------------------------
-# SIDEBAR NAVIGATION
+# NAVIGATION
 # --------------------------------------------------
 
 st.sidebar.title("Navigation")
@@ -218,326 +60,418 @@ st.sidebar.divider()
 
 st.sidebar.info(
     "Demonstration application. "
-    "All applicant records are synthetic."
+    "Use fictional applicant records only."
 )
 
+# --------------------------------------------------
+# LOAD DATABASE RECORDS
+# --------------------------------------------------
+
+def load_data():
+    try:
+        applicants_response = get_applicants()
+        applications_response = get_applications()
+
+        applicants = applicants_response.data or []
+        applications = applications_response.data or []
+
+        return (
+            pd.DataFrame(applicants),
+            pd.DataFrame(applications),
+            None
+        )
+
+    except Exception as error:
+        return pd.DataFrame(), pd.DataFrame(), str(error)
+
+
+applicants_df, applications_df, load_error = load_data()
+
+if load_error:
+    st.error("Unable to load database records.")
+    st.code(load_error)
 
 # --------------------------------------------------
-# PREPARE DATA
-# --------------------------------------------------
-
-df = get_application_data()
-
-
-# --------------------------------------------------
-# 1. DASHBOARD
+# DASHBOARD
 # --------------------------------------------------
 
 if page == "Dashboard":
 
-    st.header("📊 Dashboard Overview")
+    st.header("Dashboard Overview")
 
-    total = len(df)
+    total_applicants = len(applicants_df)
+    total_applications = len(applications_df)
 
-    active = sum(
-        app.application_status == ApplicationStatus.ACTIVE
-        for app in st.session_state.applications
-    )
+    if not applications_df.empty:
+        stalled_count = 0
 
-    submitted = sum(
-        app.application_status == ApplicationStatus.SUBMITTED
-        for app in st.session_state.applications
-    )
+        if "last_stage_update_date" in applications_df.columns:
+            last_updates = pd.to_datetime(
+                applications_df["last_stage_update_date"],
+                errors="coerce"
+            )
 
-    stalled = (df["Stalled"] == "Yes").sum()
+            stalled_count = int(
+                (
+                    (pd.Timestamp.today() - last_updates).dt.days > 30
+                ).sum()
+            )
+    else:
+        stalled_count = 0
 
-    c1, c2, c3, c4 = st.columns(4)
+    col1, col2, col3 = st.columns(3)
 
-    c1.metric("Total Applications", total)
-    c2.metric("Active Applications", active)
-    c3.metric("Submitted Applications", submitted)
-    c4.metric("Stalled Applications", stalled)
+    col1.metric("Total Applicants", total_applicants)
+    col2.metric("Total Applications", total_applications)
+    col3.metric("Stalled Applications", stalled_count)
 
     st.divider()
 
-    left, right = st.columns(2)
-
-    with left:
-        st.subheader("Application Status")
-        st.bar_chart(df["Status"].value_counts())
-
-    with right:
-        st.subheader("Applications by Livelihood Sector")
-        st.bar_chart(df["Sector"].value_counts())
-
     st.subheader("Recent Applications")
 
-    st.dataframe(
-        df,
-        use_container_width=True,
-        hide_index=True
-    )
-
+    if not applications_df.empty:
+        st.dataframe(
+            applications_df.tail(10),
+            use_container_width=True
+        )
+    else:
+        st.info("No applications have been registered yet.")
 
 # --------------------------------------------------
-# 2. APPLICATION MANAGEMENT
+# APPLICATION MANAGEMENT
 # --------------------------------------------------
 
 elif page == "Application Management":
 
-    st.header("📝 Welfare Application Management")
+    st.header("Application Management")
 
-    with st.form("new_application_form"):
+    st.subheader("Register a New Applicant")
 
-        st.subheader("Register a New Application")
+    with st.form("applicant_registration_form"):
 
         col1, col2 = st.columns(2)
 
         with col1:
-
-            name = st.text_input("Applicant Name")
-
-            applicant_id = st.text_input("Applicant ID")
-
-            mobile = st.text_input("Mobile Number")
+            applicant_name = st.text_input("Applicant Name")
 
             dob = st.date_input(
                 "Date of Birth",
-                value=date(1990, 1, 1),
+                value=date(1995, 1, 1),
                 max_value=date.today()
             )
 
+            mobile = st.text_input("Mobile Number")
+
             district = st.text_input("District")
 
-            locality = st.text_input("Locality (Optional)")
-
         with col2:
-
-            sector = st.selectbox(
+            livelihood = st.selectbox(
                 "Livelihood Sector",
-                list(LivelihoodSector),
-                format_func=lambda x: x.value
-            )
-
-            income = st.number_input(
-                "Annual Household Income (₹)",
-                min_value=0.0,
-                value=100000.0
-            )
-
-            scheme_id = st.text_input(
-                "Scheme ID",
-                value="DEMO-SCHEME-001"
-            )
-
-            stage = st.selectbox(
-                "Current Stage",
                 [
-                    "Application Review",
+                    "AGRICULTURE",
+                    "LIVESTOCK_DAIRY",
+                    "ARTISAN_HANDICRAFT",
+                    "SMALL_BUSINESS",
+                    "STREET_VENDOR",
+                    "SELF_EMPLOYED",
+                    "SERVICE_WORKER",
+                    "HOME_BASED"
+                ]
+            )
+
+            annual_income = st.number_input(
+                "Annual Household Income (₹)",
+                min_value=0,
+                step=1000
+            )
+
+            locality = st.text_input("Locality")
+
+            scheme_id = st.text_input("Scheme ID")
+
+        st.subheader("Application Details")
+
+        col3, col4 = st.columns(2)
+
+        with col3:
+            current_stage = st.selectbox(
+                "Current Application Stage",
+                [
+                    "Registration",
                     "Document Verification",
+                    "Eligibility Verification",
                     "Bank Verification",
-                    "Final Approval"
+                    "Approval",
+                    "Payment"
+                ]
+            )
+
+            application_date = st.date_input(
+                "Application Date",
+                value=date.today()
+            )
+
+        with col4:
+            bank_reference = st.text_input("Bank Reference")
+
+            ifsc_reference = st.text_input("IFSC Reference")
+
+            bank_account_status = st.selectbox(
+                "Bank Account Status",
+                [
+                    "PENDING",
+                    "VERIFIED",
+                    "FAILED"
                 ]
             )
 
         submitted = st.form_submit_button(
-            "Register Application",
+            "Save Applicant and Application",
             use_container_width=True
         )
 
         if submitted:
 
-            if not name.strip() or not applicant_id.strip():
-                st.error("Please enter the applicant name and ID.")
+            if not applicant_name.strip():
+                st.error("Please enter the applicant name.")
 
-            elif not mobile.strip():
-                st.error("Please enter a mobile number.")
+            elif not scheme_id.strip():
+                st.error("Please enter the Scheme ID.")
 
-            elif (
-                len(mobile.strip()) != 10
-                or not mobile.strip().isdigit()
-            ):
+            elif not district.strip() or not locality.strip():
+                st.error("Please enter the district and locality.")
+
+            elif len(mobile.strip()) != 10 or not mobile.strip().isdigit():
                 st.error("Enter a valid 10-digit mobile number.")
 
             elif dob >= date.today():
-                st.error("Date of birth must be in the past.")
-
-            elif not district.strip():
-                st.error("Please enter a district.")
-
-            elif any(
-                a.applicant_id == applicant_id.strip()
-                for a in st.session_state.applications
-            ):
-                st.error("This applicant ID already exists.")
+                st.error("Date of birth must be before today.")
 
             else:
+                applicant_id = str(uuid.uuid4())
+                application_id = str(uuid.uuid4())
 
-                new_id = (
-                    f"APP{len(st.session_state.applications) + 1:03d}"
-                )
+                applicant_data = {
+                    "applicant_id": applicant_id,
+                    "name": applicant_name.strip(),
+                    "dob": dob.isoformat(),
+                    "livelihood_sector": livelihood,
+                    "annual_household_income": annual_income,
+                    "mobile": mobile.strip(),
+                    "district": district.strip(),
+                    "locality": locality.strip()
+                }
 
-                new_app = Application(
-                    application_id=new_id,
-                    applicant_id=applicant_id.strip(),
-                    name=name.strip(),
-                    date_of_birth=dob,
-                    livelihood_sector=sector,
-                    annual_household_income=income,
-                    mobile=mobile.strip(),
-                    district=district.strip(),
-                    locality=locality.strip() or None,
-                    application_date=date.today(),
-                    current_stage=stage,
-                    last_stage_update_date=date.today(),
-                    application_status=ApplicationStatus.SUBMITTED,
-                    scheme_id=scheme_id.strip() or "DEMO-SCHEME-001",
-                    bank_account_status="PENDING"
-                )
+                application_data = {
+                    "application_id": application_id,
+                    "applicant_id": applicant_id,
+                    "scheme_id": scheme_id.strip(),
+                    "application_date": application_date.isoformat(),
+                    "current_stage": current_stage,
+                    "last_stage_update_date": date.today().isoformat(),
+                    "application_status": "ACTIVE",
+                    "bank_reference": bank_reference.strip() or None,
+                    "ifsc_reference": ifsc_reference.strip() or None,
+                    "bank_account_status": bank_account_status
+                }
 
-                st.session_state.applications.append(new_app)
+                try:
+                    save_applicant(applicant_data)
+                    save_application(application_data)
 
-                st.success(
-                    f"Application {new_id} registered successfully!"
-                )
+                    st.success(
+                        "Applicant and application saved successfully!"
+                    )
 
-                st.rerun()
+                    st.rerun()
+
+                except Exception as error:
+                    st.error("Unable to save the record.")
+                    st.code(str(error))
+                    st.warning(
+                        "If applicant creation succeeded but application "
+                        "creation failed, check the applicants table before "
+                        "trying again to avoid duplicate records."
+                    )
 
     st.divider()
 
-    st.subheader("All Registered Applications")
+    st.subheader("Registered Applicants")
 
-    st.dataframe(
-        get_application_data(),
-        use_container_width=True,
-        hide_index=True
-    )
-
+    if not applicants_df.empty:
+        st.dataframe(
+            applicants_df,
+            use_container_width=True
+        )
+    else:
+        st.info("No applicants found in the database.")
 
 # --------------------------------------------------
-# 3. STALLED APPLICATIONS
+# STALLED APPLICATIONS
 # --------------------------------------------------
 
 elif page == "Stalled Applications":
 
-    st.header("🚨 Stalled Application Monitoring")
+    st.header("Stalled Applications")
 
-    st.write(
-        f"Applications not updated for {STALLED_DAYS} days or more."
-    )
+    if applications_df.empty:
+        st.info("No applications are available.")
 
-    stalled_df = df[df["Stalled"] == "Yes"]
-
-    st.metric("Stalled Applications", len(stalled_df))
-
-    if stalled_df.empty:
-
-        st.success("No stalled applications found.")
+    elif "last_stage_update_date" not in applications_df.columns:
+        st.warning("Application update dates are unavailable.")
 
     else:
-
-        st.dataframe(
-            stalled_df,
-            use_container_width=True,
-            hide_index=True
+        last_updates = pd.to_datetime(
+            applications_df["last_stage_update_date"],
+            errors="coerce"
         )
 
-        st.warning(
-            "These applications may require follow-up "
-            "by the responsible officer."
-        )
+        days_stalled = (
+            pd.Timestamp.today().normalize() -
+            last_updates.dt.normalize()
+        ).dt.days
 
+        stalled_df = applications_df[
+            days_stalled > 30
+        ].copy()
+
+        if not stalled_df.empty:
+            st.warning(
+                f"{len(stalled_df)} applications have had no update "
+                "for more than 30 days."
+            )
+
+            st.dataframe(
+                stalled_df,
+                use_container_width=True
+            )
+        else:
+            st.success("No applications are currently stalled.")
 
 # --------------------------------------------------
-# 4. RECOVERY RECOMMENDATIONS
+# RECOVERY RECOMMENDATIONS
 # --------------------------------------------------
 
 elif page == "Recovery Recommendations":
 
-    st.header("🤖 Recovery Recommendations")
+    st.header("Recovery Recommendations")
 
-    st.caption(
-        "Rule-based demonstration recommendations, "
-        "not AI-generated decisions."
-    )
+    if applications_df.empty:
+        st.info("Register applications to generate recommendations.")
 
-    for app in st.session_state.applications:
+    else:
+        recommendations = []
 
-        days = (
-            date.today() - app.last_stage_update_date
-        ).days
+        for _, application in applications_df.iterrows():
 
-        if (
-            days >= STALLED_DAYS
-            and app.application_status in [
-                ApplicationStatus.SUBMITTED,
-                ApplicationStatus.ACTIVE
-            ]
-        ):
+            last_update = pd.to_datetime(
+                application.get("last_stage_update_date"),
+                errors="coerce"
+            )
 
-            with st.container(border=True):
+            if pd.isna(last_update):
+                continue
 
-                st.subheader(
-                    f"{app.application_id} - {app.name}"
+            days = (
+                pd.Timestamp.today().normalize() -
+                last_update.normalize()
+            ).days
+
+            if days > 30:
+                stage = application.get(
+                    "current_stage",
+                    "Unknown"
                 )
 
-                st.write(f"**Current Stage:** {app.current_stage}")
+                if stage == "Document Verification":
+                    action = (
+                        "Contact the applicant and check missing documents."
+                    )
 
-                st.write(f"**District:** {app.district}")
+                elif stage == "Bank Verification":
+                    action = (
+                        "Verify bank details and contact the bank."
+                    )
 
-                st.write(f"**Days Without Update:** {days}")
+                elif stage == "Eligibility Verification":
+                    action = (
+                        "Follow up with the eligibility verification officer."
+                    )
 
-                recommendation = recovery_recommendation(app)
+                else:
+                    action = (
+                        "Contact the responsible department for an update."
+                    )
 
-                st.info(
-                    f"Suggested Action: {recommendation}"
-                )
+                recommendations.append({
+                    "Application ID": application.get("application_id"),
+                    "Current Stage": stage,
+                    "Days Without Update": days,
+                    "Recommended Action": action
+                })
 
-                st.caption(
-                    "This is a suggested administrative follow-up, "
-                    "not an automatic approval or rejection."
-                )
-
+        if recommendations:
+            st.dataframe(
+                pd.DataFrame(recommendations),
+                use_container_width=True
+            )
+        else:
+            st.success(
+                "No recovery recommendations are needed right now."
+            )
 
 # --------------------------------------------------
-# 5. ANALYTICS AND REPORTS
+# ANALYTICS AND REPORTS
 # --------------------------------------------------
 
 elif page == "Analytics & Reports":
 
-    st.header("📈 Analytics & Reports")
+    st.header("Analytics & Reports")
 
-    st.subheader("Application Status Distribution")
+    if applications_df.empty:
+        st.info("No application data is available for analytics.")
 
-    st.bar_chart(df["Status"].value_counts())
+    else:
+        st.subheader("Applications by Status")
 
-    st.subheader("District-wise Applications")
+        if "application_status" in applications_df.columns:
+            status_counts = (
+                applications_df["application_status"]
+                .value_counts()
+                .reset_index()
+            )
 
-    st.bar_chart(df["District"].value_counts())
+            status_counts.columns = ["Status", "Applications"]
 
-    st.subheader("Income Distribution")
+            st.bar_chart(
+                status_counts.set_index("Status")
+            )
 
-    st.bar_chart(
-        df.set_index("Application ID")["Income"]
-    )
+        st.subheader("Applications by Current Stage")
 
-    st.subheader("Application Report")
+        if "current_stage" in applications_df.columns:
+            stage_counts = (
+                applications_df["current_stage"]
+                .value_counts()
+            )
 
-    st.dataframe(
-        df,
-        use_container_width=True,
-        hide_index=True
-    )
+            st.bar_chart(stage_counts)
 
-    csv = df.to_csv(index=False).encode("utf-8")
+        st.subheader("Application Records")
 
-    st.download_button(
-        label="📥 Download Application Report (CSV)",
-        data=csv,
-        file_name="welfare_application_report.csv",
-        mime="text/csv"
-    )
+        st.dataframe(
+            applications_df,
+            use_container_width=True
+        )
 
+        csv_data = applications_df.to_csv(index=False)
+
+        st.download_button(
+            label="Download Applications CSV",
+            data=csv_data,
+            file_name="applications_report.csv",
+            mime="text/csv"
+        )
 
 # --------------------------------------------------
 # FOOTER
@@ -547,7 +481,7 @@ st.divider()
 
 st.caption(
     "Welfare Community Recovery Assistant | "
-    "Synthetic demonstration data only | "
-    "Recovery recommendations require human review."
+    "Demonstration version"
 )
+
 
