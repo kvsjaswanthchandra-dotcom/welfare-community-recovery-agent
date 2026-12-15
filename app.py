@@ -36,7 +36,7 @@ try:
     st.sidebar.success("Supabase connected successfully!")
 except Exception as error:
     st.sidebar.error("Database connection failed.")
-    st.sidebar.caption(str(error))
+    st.sidebar.code(str(error))
 
 
 # --------------------------------------------------
