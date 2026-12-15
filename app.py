@@ -1,10 +1,18 @@
 
 import streamlit as st
 import pandas as pd
+from src.database import test_database_connection
 from datetime import date, timedelta
 from src.models import Application, ApplicationStatus, LivelihoodSector
 
 st.set_page_config(
+    st.sidebar.subheader("Database Connection")
+
+try:
+    test_database_connection()
+    st.sidebar.success("Supabase connected successfully!")
+except Exception:
+    st.sidebar.error("Database connection failed. Check app settings.")
     page_title="Welfare Recovery Assistant",
     page_icon="🏛️",
     layout="wide"
