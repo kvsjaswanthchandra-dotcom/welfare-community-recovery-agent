@@ -3,4 +3,5 @@ pandas
 numpy
 requests
 pydantic
+supabase
 
