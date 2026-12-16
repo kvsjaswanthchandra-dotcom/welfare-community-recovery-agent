@@ -477,8 +477,15 @@ def _require_reviewer(db, user_id: int, review) -> None:
     case_service.require_assigned(db, user_id, review["application_id"])
 
 
+MASKED = "Hidden until you take the case"
+
+
 def review_queue(db: sqlite3.Connection, user_id: int, include_decided: bool = False) -> list[dict]:
-    """Submitted documents for the case worker: on their own cases, and on cases nobody has taken yet."""
+    """Submitted documents for the case worker: on their own cases, and on cases nobody has taken yet.
+
+    Items on cases nobody has taken are masked (security phase 1): the citizen's file name and
+    everything read from the document are hidden; only the document type, status and check codes show.
+    """
     from src import case_service
     case_service.require_case_worker(db, user_id)
     where = "" if include_decided else "AND r.status = 'PENDING_CASE_WORKER_REVIEW'"
@@ -492,6 +499,13 @@ def review_queue(db: sqlite3.Connection, user_id: int, include_decided: bool = F
         item = _view(row)
         item["assigned_to_me"] = owner == user_id
         item["file_name"] = row["original_name"]
+        if not item["assigned_to_me"]:
+            item["file_name"] = MASKED
+            item["fields"] = {}
+            item["reasons"] = [{"code": r.get("code", ""), "message": "", "definite": r.get("definite", False)}
+                               for r in item["reasons"]]
+            for key in ("extracted_json", "reasons_json", "original_name"):
+                item.pop(key, None)
         out.append(item)
     return out
 
@@ -503,10 +517,11 @@ def review_detail(db: sqlite3.Connection, user_id: int, review_id: int) -> dict:
     if row is None:
         raise AccessDenied("No such review item.")
     case_service.require_case_worker(db, user_id)
-    owner = case_service.assignee(db, row["application_id"]) if row["application_id"] else -1
-    if row["application_id"] is None or owner not in (user_id, None):
+    if row["application_id"] is None:
         raise AccessDenied("This document is not on one of your cases.")
-    data, meta = up.read_file_for_staff(db, user_id, row["file_id"])
+    owner = case_service.assignee(db, row["application_id"])
+    # Checked before the file is read: only the assigned case worker opens the original (phase 1).
+    data, meta = up.read_file_for_staff(db, user_id, row["file_id"], purpose="VIEW")
     check = db.execute("SELECT * FROM citizen_document_checks WHERE check_id = ?", (row["check_id"],)).fetchone() \
         if row["check_id"] else None
     history = [dict(h) for h in db.execute(

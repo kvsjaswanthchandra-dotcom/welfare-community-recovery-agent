@@ -258,11 +258,12 @@ def latest_check(db: sqlite3.Connection, user_id: int, file_id: int) -> dict | N
 
 def staff_check_for_file(db: sqlite3.Connection, staff_user_id: int, file_id: int) -> dict | None:
     """The citizen's pre-submission check of a SUBMITTED file, for the assigned case worker or a supervisor."""
-    data, meta = up.read_file_for_staff(db, staff_user_id, file_id)  # staff role + submitted file only
-    role = db.execute("SELECT role FROM users WHERE user_id = ?", (staff_user_id,)).fetchone()["role"]
-    if role == "CASE_WORKER":
-        from src import case_service
-        case_service.require_assigned(db, staff_user_id, meta["application_id"])
+    from src import authz  # access is checked before anything about the file is read (phase 1)
+    if authz.role_of(db, staff_user_id) not in authz.STAFF:
+        raise authz.deny(db, staff_user_id, "Only case workers and supervisors can open submitted documents.",
+                         f"file {file_id} (check)")
+    file_row = authz.require_document(db, staff_user_id, file_id, "CHECK")
+    authz.record_document_access(db, staff_user_id, file_row, "CHECK")
     row = db.execute("SELECT * FROM citizen_document_checks WHERE file_id = ? ORDER BY check_id DESC LIMIT 1", (file_id,)).fetchone()
     return _view(row) if row else None
 

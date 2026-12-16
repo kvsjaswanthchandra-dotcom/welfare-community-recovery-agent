@@ -419,7 +419,14 @@ def render_workspace(db, user_id: int) -> None:
     if application_id is None:
         return empty_state("You have no assigned case.", "Take one from My Cases.")
     if cases.assignee(db, application_id) is None:
-        st.info("This application has no case worker yet. Take it to record notes and findings.")
+        # Before it is taken, only the masked summary is shown (phase 1): no contact details,
+        # profile, submitted form or documents.
+        summary = cases.unassigned_summary(db, user_id, application_id)
+        st.info("This application has no case worker yet. Only a summary is shown until you take it; "
+                "take it to open the full details and documents.")
+        stat_cards([("Stage", summary["stage"]), ("Open issues", summary["open_issues"]),
+                    ("Most urgent", summary["top_priority"] or "—"), ("Files submitted", summary["files_submitted"])])
+        st.markdown(clean(f"**{summary['application_id']}** · {summary['scheme']} · applicant {summary['applicant']}"))
         if st.button("Take this case", key="take_here"):
             if _guard(lambda: cases.claim(db, user_id, application_id)):
                 st.rerun()

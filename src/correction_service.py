@@ -109,10 +109,9 @@ def submit_reply(db: sqlite3.Connection, user_id: int, correction_id: int, requi
     citizen_id = up._citizen_id(db, user_id)
     stored = f"{secrets.token_hex(16)}{info['extension']}"
     path = up._safe_path(citizen_id, stored)
-    path.parent.mkdir(parents=True, exist_ok=True)
     label = re.sub(r"[^A-Za-z0-9._ \-]", "_", Path(filename).name)[:80] or "document"
     now = _now()
-    path.write_bytes(data)
+    up.write_private(path, data)  # same private write as every other upload
     try:
         with db:
             file_id = db.execute(

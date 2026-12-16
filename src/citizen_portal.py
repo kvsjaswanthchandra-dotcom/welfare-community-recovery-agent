@@ -204,6 +204,9 @@ def render_sidebar(db, user_id: int, current: str, sign_out) -> None:
             st.button("Edit Profile", key="sidebar_edit_profile", icon=":material/edit:", width="stretch",
                       on_click=go, args=("My Profile",))
             st.button("Sign Out", key="sign_out", icon=":material/logout:", width="stretch", on_click=sign_out)
+            st.button("Sign out of all devices", key="sign_out_all", icon=":material/devices_off:", width="stretch",
+                      on_click=sign_out, kwargs={"everywhere": True},
+                      help="Ends this sign-in and every other open sign-in of your account, on any browser or device.")
 
 
 # --- Home ---------------------------------------------------------------------------

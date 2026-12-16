@@ -5,6 +5,11 @@ Passwords are never stored in the database: only salted scrypt hashes are. The s
 
 The app has exactly **three roles**: Citizen, Case Worker, Supervisor.
 
+> **Demo mode only.** These accounts are created, listed in the picker and accepted at sign-in only when the
+> server runs with `WELFARE_APP_MODE=demo`. With the setting missing or set to anything else (production, the
+> default) no demo login is created, the picker is hidden, and existing demo logins are refused.
+> See [SECURITY.md](SECURITY.md).
+
 | Role | Login | Password |
 |---|---|---|
 | Citizen | `9000000001` (also `9000000016`, `…031`, `…046`, `…061`) | `DemoCitizen#2026` |

@@ -7,7 +7,14 @@ Security notes
   * Passwords are hashed with scrypt (standard library) and a random salt per password.
     The plaintext is never stored, logged or returned.
   * A wrong login and an unknown login give the same message, and take similar time.
-  * Five wrong passwords lock that account for 15 minutes.
+  * Five wrong passwords lock that account for 15 minutes. A wrong password, an unknown login,
+    a locked account and a throttled client all get the SAME message, so the message never
+    reveals whether an account exists or is locked (security phase 1).
+  * One client (IP address or browser session) is also limited: src/rate_limit.py.
+  * In production mode (src/app_mode.py) accounts flagged is_demo cannot sign in and their
+    sessions are not accepted, and no demo login is created.
+  * Failed sign-ins, lockouts, throttling and sign-outs are written to audit_log. The login
+    text a person typed is never written there.
   * A session token is random. Only its SHA-256 hash is stored, so a copy of the
     database cannot be used to sign in. Tokens expire, and sign-out revokes them.
   * Pages never trust a user_id from the screen. They get it from session_user_id().
@@ -25,6 +32,7 @@ import secrets
 import sqlite3
 from datetime import datetime, timedelta
 
+from src import app_mode, audit, rate_limit
 from src.citizen_service import AccessDenied
 from src.validation import MOBILE_PATTERN
 
@@ -36,7 +44,8 @@ NAME_PATTERN = re.compile(r"[A-Za-z][A-Za-z .'\-]{1,79}")
 # Development-only password for the five seeded demo citizens (documented in the README).
 # It is stored only as a hash and is never shown in the app.
 DEMO_PASSWORD = "DemoCitizen#2026"
-GENERIC_FAILURE = "The mobile number or email, or the password, is not correct."
+GENERIC_FAILURE = ("The sign-in details are not correct, or sign-in is paused for a few minutes after "
+                   "several attempts. Please check them and try again later.")
 
 
 class InvalidRegistration(ValueError):
@@ -164,11 +173,17 @@ def register_citizen(db: sqlite3.Connection, name: str, login: str, password: st
     raise InvalidRegistration(["The account could not be created. Please try again."])
 
 
-def sign_in(db: sqlite3.Connection, login: str, password: str, role: str = "CITIZEN") -> dict:
+def _role_label(role: str) -> str:
+    return role.replace("_", " ").title()
+
+
+def sign_in(db: sqlite3.Connection, login: str, password: str, role: str = "CITIZEN",
+            client: str | None = None) -> dict:
     """Check the credentials for an account of this role. Returns {"user_id", "token"}.
 
-    Raises AuthFailed. A valid password for a different role, or for a switched-off
-    account, fails with the same message.
+    Raises AuthFailed, always with GENERIC_FAILURE: a valid password for a different role, a
+    switched-off or locked account, a demo account in production and a throttled client all
+    look the same as a wrong password. `client` is a hashed client key (src/rate_limit.py).
     """
     parsed = normalise_login(login)
     row = None
@@ -177,16 +192,38 @@ def sign_in(db: sqlite3.Connection, login: str, password: str, role: str = "CITI
             "SELECT c.*, u.role FROM user_credentials c JOIN users u USING (user_id) "
             "WHERE c.login_id = ?", (parsed[0],)).fetchone()
     now = _now()
+    if rate_limit.is_blocked(client):
+        verify_password(password or "", _dummy_hash())  # same work, so timing does not differ
+        audit.record(db, None, audit.SIGN_IN_THROTTLED,
+                     f"{_role_label(role)} sign-in refused: too many failed attempts from one client.", dedupe=True)
+        raise AuthFailed(GENERIC_FAILURE)
     if row and row["locked_until"] and row["locked_until"] > _stamp(now):
-        raise AuthFailed("Too many incorrect attempts. Please try again in a few minutes.")
+        verify_password(password or "", _dummy_hash())
+        rate_limit.record_failure(client)
+        audit.record(db, row["user_id"], audit.SIGN_IN_FAILED, "Sign-in refused: the account is locked.",
+                     dedupe=True)
+        raise AuthFailed(GENERIC_FAILURE)
     good = verify_password(password or "", row["password_hash"] if row else _dummy_hash())
-    if not row or not good or row["role"] != role or not row["is_active"]:
+    demo_refused = bool(row) and bool(row["is_demo"]) and app_mode.is_production()
+    if not row or not good or row["role"] != role or not row["is_active"] or demo_refused:
+        rate_limit.record_failure(client)
         if row:
             attempts = row["failed_attempts"] + 1
             lock = _stamp(now + timedelta(minutes=LOCK_MINUTES)) if attempts >= MAX_FAILED else None
+            reason = ("a demo account in production mode" if demo_refused and good else
+                      "wrong role" if good and row["role"] != role else
+                      "switched-off account" if good and not row["is_active"] else "wrong password")
             with db:
                 db.execute("UPDATE user_credentials SET failed_attempts = ?, locked_until = ? "
                            "WHERE user_id = ?", (0 if lock else attempts, lock, row["user_id"]))
+            audit.record(db, row["user_id"], audit.SIGN_IN_FAILED,
+                         f"{_role_label(role)} sign-in failed: {reason}.")
+            if lock:
+                audit.record(db, row["user_id"], audit.ACCOUNT_LOCKED,
+                             f"Locked for {LOCK_MINUTES} minutes after {MAX_FAILED} failed sign-ins.")
+        else:
+            audit.record(db, None, audit.SIGN_IN_FAILED,
+                         f"{_role_label(role)} sign-in failed: unknown login.", dedupe=True)
         raise AuthFailed(GENERIC_FAILURE)
     with db:
         db.execute("UPDATE user_credentials SET failed_attempts = 0, locked_until = NULL, "
@@ -226,8 +263,8 @@ def session_user_id(db: sqlite3.Connection, token: str | None,
         "SELECT s.user_id FROM user_sessions s JOIN users u USING (user_id) "
         "JOIN user_credentials c USING (user_id) "
         "WHERE s.session_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ? "
-        "AND u.role = ? AND c.is_active = 1",
-        (_token_hash(token), _stamp(now or _now()), role)).fetchone()
+        "AND u.role = ? AND c.is_active = 1 AND (c.is_demo = 0 OR ?)",
+        (_token_hash(token), _stamp(now or _now()), role, app_mode.is_demo())).fetchone()
     return row["user_id"] if row else None
 
 
@@ -244,8 +281,8 @@ def session_identity(db: sqlite3.Connection, token: str | None,
         "SELECT s.user_id, u.role FROM user_sessions s JOIN users u USING (user_id) "
         "JOIN user_credentials c USING (user_id) "
         "WHERE s.session_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ? "
-        "AND c.is_active = 1",
-        (_token_hash(token), _stamp(now or _now()))).fetchone()
+        "AND c.is_active = 1 AND (c.is_demo = 0 OR ?)",
+        (_token_hash(token), _stamp(now or _now()), app_mode.is_demo())).fetchone()
     return {"user_id": row["user_id"], "role": row["role"]} if row else None
 
 
@@ -259,9 +296,29 @@ def require_citizen(db: sqlite3.Connection, token: str | None) -> int:
 
 def sign_out(db: sqlite3.Connection, token: str | None) -> None:
     if token:
+        row = db.execute("SELECT user_id FROM user_sessions WHERE session_hash = ? AND revoked_at IS NULL",
+                         (_token_hash(token),)).fetchone()
         with db:
             db.execute("UPDATE user_sessions SET revoked_at = ? WHERE session_hash = ? "
                        "AND revoked_at IS NULL", (_stamp(_now()), _token_hash(token)))
+        if row:
+            audit.record(db, row["user_id"], audit.SIGNED_OUT, "Signed out on this device.")
+
+
+def sign_out_everywhere(db: sqlite3.Connection, token: str | None) -> int:
+    """End every open session of the signed-in user (all browsers and devices). Returns how many.
+
+    Needs a valid current session token, so nobody can sign another person out.
+    """
+    identity = session_identity(db, token)
+    if identity is None:
+        raise AccessDenied("Please sign in to continue.")
+    with db:
+        ended = db.execute("UPDATE user_sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL",
+                           (_stamp(_now()), identity["user_id"])).rowcount
+    audit.record(db, identity["user_id"], audit.SIGNED_OUT_EVERYWHERE,
+                 f"Signed out of all devices ({ended} session(s) ended).")
+    return ended
 
 
 # --- demo accounts ------------------------------------------------------------------
@@ -272,7 +329,10 @@ def seed_demo_citizens(db: sqlite3.Connection) -> int:
 
     Login is the citizen's mobile number from their applicant record. Their user ID,
     citizen ID, applicant record and applications are not touched.
+    Production mode: does nothing (no account with a published password is ever created).
     """
+    if not app_mode.is_demo():
+        return 0
     rows = db.execute(
         "SELECT u.user_id, u.applicant_id, a.mobile FROM users u "
         "JOIN applicants a USING (applicant_id) "
@@ -307,7 +367,10 @@ def staff_login_for(role: str, position: int) -> str:
 
 def seed_demo_staff(db: sqlite3.Connection) -> int:
     """Give each existing staff user a login (caseworker1@welfare.demo ...). Only adds missing
-    ones. Never changes an existing login or password. Staff cannot register themselves."""
+    ones. Never changes an existing login or password. Staff cannot register themselves.
+    Production mode: does nothing. Staff logins are then created with `python -m src.accounts`."""
+    if not app_mode.is_demo():
+        return 0
     stamp = _stamp(_now())
     added = 0
     with db:

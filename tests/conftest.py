@@ -19,6 +19,18 @@ def seeded_file(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def demo_mode_and_fresh_rate_limits(monkeypatch):
+    """The existing tests describe the demo build, so they run in demo mode (the app's default is
+    production). Tests of production behaviour set WELFARE_APP_MODE themselves. The in-memory
+    sign-in throttle starts empty for every test."""
+    from src import rate_limit
+    monkeypatch.setenv("WELFARE_APP_MODE", "demo")
+    rate_limit.reset()
+    yield
+    rate_limit.reset()
+
+
+@pytest.fixture(autouse=True)
 def fast_password_hashing(monkeypatch):
     """Cheaper scrypt in tests only. Stored hashes record their own cost, so they verify."""
     monkeypatch.setattr(auth, "SCRYPT_N", 2 ** 10)

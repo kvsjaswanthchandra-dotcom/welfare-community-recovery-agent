@@ -106,6 +106,17 @@ def citizen_application_documents(db, user_id: int, application_id: str) -> None
 # --- case worker ----------------------------------------------------------------------------------
 
 
+def _record_download(user_id: int, file_id: int) -> None:
+    """Download button callback: write the download to audit_log (the page's connection is closed by now)."""
+    from src import dashboard_data, upload_service
+    try:
+        with dashboard_data.database_session() as callback_db:
+            upload_service.record_download(callback_db, user_id, file_id)
+    except Exception:  # noqa: BLE001 - logging must never break the page; details go to the server log
+        import logging
+        logging.getLogger(__name__).exception("Could not record a document download")
+
+
 def _preview(data: bytes, mime: str) -> None:
     if mime.startswith("image/"):
         st.image(data, width=480)
@@ -141,6 +152,18 @@ def render_document_reviews(db, user_id: int) -> None:
     labels = {i["review_id"]: f"{i['application_id']} · {i['required_type'].replace('_', ' ').title()} · {i['status_text']}"
               for i in items}
     review_id = st.selectbox("Open a document", list(labels), format_func=labels.get, key="dr_pick")
+    picked = next(i for i in items if i["review_id"] == review_id)
+    if not picked["assigned_to_me"]:
+        # Masked until the case is taken (phase 1): the original and what was read from it stay closed.
+        st.info("This document is on a case nobody has taken yet. Take the case to open the original "
+                "document and its details.")
+        if st.button("Take this case", key=f"dr_take_{review_id}"):
+            try:
+                cases.claim(db, user_id, picked["application_id"])
+                st.rerun()
+            except AccessDenied as problem:
+                st.error(str(problem))
+        return
     try:
         d = dv.review_detail(db, user_id, review_id)
     except AccessDenied as problem:
@@ -152,7 +175,8 @@ def render_document_reviews(db, user_id: int) -> None:
         st.markdown("**Original document**")
         _preview(d["data"], d["meta"]["mime"])
         st.download_button("Download the original", d["data"], file_name=d["meta"]["name"], mime=d["meta"]["mime"],
-                           key=f"dr_dl_{review_id}", icon=":material/download:")
+                           key=f"dr_dl_{review_id}", icon=":material/download:",
+                           on_click=_record_download, args=(user_id, d["meta"]["file_id"]))
     with right:
         st.markdown("**Why it is here (Python checks)**")
         for r in d["reasons"] or [{"message": "No problems were found automatically.", "definite": False}]:

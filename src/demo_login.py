@@ -3,13 +3,14 @@
 Choosing a demo account fills the login and password boxes so a reviewer can sign in with
 one click. The password is only filled if the account is flagged is_demo AND still uses the
 published demo password, so a reset or a real account is never revealed. Synthetic data only.
+Production mode (src/app_mode.py): no picker is drawn and no demo password is ever filled.
 """
 
 import sqlite3
 
 import streamlit as st
 
-from src import auth
+from src import app_mode, auth
 from src import dashboard_data as data
 from src.display_names import clean
 
@@ -24,6 +25,8 @@ def demo_accounts(db: sqlite3.Connection, role: str) -> list[dict]:
     Staff roles list one account each (the first), so the demo has exactly two staff logins:
     Case Worker and Supervisor (plus the separate Citizen picker). Other staff accounts still exist and can sign in.
     """
+    if not app_mode.is_demo():
+        return []
     rows = [{"login": r["login_id"], "name": r["display_name"]} for r in db.execute(
         "SELECT c.login_id, u.display_name FROM user_credentials c JOIN users u USING (user_id) "
         "WHERE c.is_demo = 1 AND c.is_active = 1 AND u.role = ? ORDER BY u.user_id", (role,))]
@@ -31,7 +34,9 @@ def demo_accounts(db: sqlite3.Connection, role: str) -> list[dict]:
 
 
 def demo_password(db: sqlite3.Connection, role: str, login: str) -> str | None:
-    """The published demo password, only if this demo account still uses it."""
+    """The published demo password, only if this demo account still uses it (demo mode only)."""
+    if not app_mode.is_demo():
+        return None
     row = db.execute(
         "SELECT c.password_hash FROM user_credentials c JOIN users u USING (user_id) "
         "WHERE c.login_id = ? AND c.is_demo = 1 AND c.is_active = 1 AND u.role = ?",
