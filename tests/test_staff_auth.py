@@ -55,8 +55,9 @@ def test_wrong_password_is_generic_and_locks_after_five_attempts(db):
     for _ in range(5):
         with pytest.raises(auth.AuthFailed) as problem:
             auth.sign_in(db, "supervisor1@welfare.demo", "Wrong12345", role="SUPERVISOR")
-    with pytest.raises(auth.AuthFailed, match="Too many"):
+    with pytest.raises(auth.AuthFailed) as locked:  # generic since security phase 1
         auth.sign_in(db, "supervisor1@welfare.demo", PW, role="SUPERVISOR")
+    assert str(locked.value) == auth.GENERIC_FAILURE
     with pytest.raises(auth.AuthFailed) as unknown:
         auth.sign_in(db, "nobody@welfare.demo", "Wrong12345", role="SUPERVISOR")
     assert str(unknown.value) == auth.GENERIC_FAILURE

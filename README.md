@@ -51,9 +51,17 @@ See [docs/SYNTHETIC_DATASET.md](docs/SYNTHETIC_DATASET.md).
 
 ## Run the app
 
+The app starts in **production mode** unless told otherwise: no demo accounts, no test-account picker.
+For local development and reviews, switch on demo mode first (in the same PowerShell window):
+
 ```powershell
+$env:WELFARE_APP_MODE = "demo"
 .\venv\Scripts\python.exe -m streamlit run app.py
 ```
+
+Set `WELFARE_APP_MODE` **before** creating the database with `src.database`/`src.seed` too, or the demo
+logins are not created. In production, create staff logins with `python -m src.accounts` (see
+[docs/SECURITY.md](docs/SECURITY.md)). Never use demo mode on a shared or public server.
 
 It opens at http://localhost:8501. If Streamlit asks for an email the first time,
 press Enter to skip. Press Ctrl+C in the terminal to stop the app.
@@ -61,7 +69,7 @@ press Enter to skip. Press Ctrl+C in the terminal to stop the app.
 The dashboard reads `data/app.db`, so run `python -m src.seed` first. If the file is
 missing the page says so. Names are shortened and mobile numbers are masked on screen.
 
-## Demo accounts (development only)
+## Demo accounts (development only, demo mode)
 
 The app has **three roles**: Citizen, Case Worker and Supervisor. On each sign-in page, pick an account
 under **Demo account (development only)**; the login and password are filled in, then press **Sign in**.
@@ -111,6 +119,11 @@ AI never approves, rejects, or changes an application.
 ## Citizen portal
 
 See [docs/CITIZEN_PORTAL.md](docs/CITIZEN_PORTAL.md) (pages, rules, connecting Claude with `ANTHROPIC_API_KEY`, limitations) and [docs/CITIZEN_AUTH.md](docs/CITIZEN_AUTH.md) (sign-in and demo accounts).
+
+## Security
+
+[docs/SECURITY.md](docs/SECURITY.md) describes the run modes, who can see what, document storage, audit
+logging, the staff account command and the planned API/JWT design.
 
 ## Learn more
 

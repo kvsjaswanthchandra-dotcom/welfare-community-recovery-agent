@@ -12,6 +12,11 @@ What is checked (basic structure only):
   * images open and are not corrupt (Pillow); PDFs parse, are not encrypted and have
     at least one page (pypdf)
 This does NOT read the text, judge clarity, or verify that a document is genuine.
+Reading a file back (security phase 1): access is checked in src/authz.py BEFORE the file is
+opened (a case worker only on applications assigned to them), the SHA-256 recorded at upload is
+checked again, and staff reads are written to audit_log. Folders are created private (0700) and
+files are written private (0600) where the operating system supports it. Messages never contain
+a path or a stored file name.
 OCR and AI inspection are a later stage. Files are stored outside the source code, under
 data/uploads/<citizen_id>/ with a random name. The citizen's file name is only a label.
 """
@@ -29,6 +34,7 @@ from PIL import Image, UnidentifiedImageError
 from pypdf import PdfReader
 from pypdf.errors import PyPdfError
 
+from src import audit, authz
 from src.citizen_service import AccessDenied
 from src.schemes import load_scheme_config
 from src.validation import PROJECT_ROOT
@@ -195,12 +201,30 @@ def _own_open_draft(db: sqlite3.Connection, user_id: int, draft_id: str):
     return row
 
 
+STORED_NAME = re.compile(r"[0-9a-f]{32}\.(pdf|jpg|jpeg|png)")
+
+
 def _safe_path(citizen_id: str, stored_name: str) -> Path:
+    if not CITIZEN_ID.fullmatch(citizen_id or "") or not STORED_NAME.fullmatch(stored_name or ""):
+        raise AccessDenied("Invalid file location.")
     root = _upload_root().resolve()
     path = (root / citizen_id / stored_name).resolve()
     if root not in path.parents:  # never leave the uploads folder
         raise AccessDenied("Invalid file location.")
     return path
+
+
+def write_private(path: Path, data: bytes) -> None:
+    """Write a new upload so only the app's own user can read it (where the OS supports modes)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    for folder in (_upload_root(), path.parent):
+        try:
+            os.chmod(folder, 0o700)
+        except OSError:
+            pass  # e.g. Windows: permissions come from the folder's ACL instead
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
+    with os.fdopen(descriptor, "wb") as handle:
+        handle.write(data)
 
 
 # --- store, replace, read -----------------------------------------------------------
@@ -218,10 +242,9 @@ def save_upload(db: sqlite3.Connection, user_id: int, draft_id: str, required_ty
     citizen_id = _citizen_id(db, user_id)
     stored_name = f"{secrets.token_hex(16)}{info['extension']}"
     path = _safe_path(citizen_id, stored_name)
-    path.parent.mkdir(parents=True, exist_ok=True)
     label = re.sub(r"[^A-Za-z0-9._ \-]", "_", Path(filename).name)[:80] or "document"
     now = datetime.now().isoformat(timespec="seconds")
-    path.write_bytes(data)
+    write_private(path, data)
     try:
         with db:
             db.execute("UPDATE uploaded_files SET status = 'REPLACED' WHERE draft_id = ? "
@@ -275,17 +298,29 @@ def application_files(db: sqlite3.Connection, user_id: int, application_id: str)
              "uploaded_at": r["uploaded_at"]} for r in rows]
 
 
+def _read_checked(db: sqlite3.Connection, user_id: int, row) -> bytes:
+    """Read a stored file that authz has already allowed, and check it was not changed on disk."""
+    path = _safe_path(_citizen_id(db, row["owner_user_id"]), row["stored_name"])
+    if not path.is_file():
+        raise AccessDenied("The stored file is missing.")
+    data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != row["sha256"]:
+        audit.record(db, user_id, audit.DOCUMENT_INTEGRITY_FAILED,
+                     f"File {row['file_id']} ({row['required_type']}) no longer matches its recorded checksum.",
+                     row["application_id"], dedupe=True)
+        raise AccessDenied("The stored file failed an integrity check and cannot be shown. "
+                           "Please tell an administrator.")
+    return data
+
+
 def read_file(db: sqlite3.Connection, user_id: int, file_id: int) -> tuple[bytes, dict]:
     """The bytes of a file, only if it belongs to this citizen. Anyone else gets AccessDenied."""
     row = db.execute("SELECT * FROM uploaded_files WHERE file_id = ? AND owner_user_id = ?",
                      (file_id, user_id)).fetchone()
     if row is None:
-        raise AccessDenied("That file is not one of yours.")
-    path = _safe_path(_citizen_id(db, user_id), row["stored_name"])
-    if not path.is_file():
-        raise AccessDenied("The stored file is missing.")
-    return path.read_bytes(), {"name": row["original_name"], "mime": row["mime_type"],
-                               "size_bytes": row["size_bytes"]}
+        raise authz.deny(db, user_id, "That file is not one of yours.", f"file {file_id} (citizen read)")
+    return _read_checked(db, user_id, row), {"name": row["original_name"], "mime": row["mime_type"],
+                                             "size_bytes": row["size_bytes"]}
 
 
 def file_summary(data: bytes, info: dict) -> dict:
@@ -296,18 +331,27 @@ def file_summary(data: bytes, info: dict) -> dict:
         return {}
 
 
-def read_file_for_staff(db: sqlite3.Connection, staff_user_id: int, file_id: int) -> tuple[bytes, dict]:
-    """The bytes of a SUBMITTED file, for a case worker or supervisor only. Draft files stay private."""
-    role = db.execute("SELECT role FROM users WHERE user_id = ?", (staff_user_id,)).fetchone()
-    if role is None or role["role"] not in ("CASE_WORKER", "SUPERVISOR"):
-        raise AccessDenied("Only case workers and supervisors can open submitted documents.")
-    row = db.execute("SELECT * FROM uploaded_files WHERE file_id = ? AND application_id IS NOT NULL",
-                     (file_id,)).fetchone()
-    if row is None:
-        raise AccessDenied("That file is not part of a submitted application.")
-    path = _safe_path(_citizen_id(db, row["owner_user_id"]), row["stored_name"])
-    if not path.is_file():
-        raise AccessDenied("The stored file is missing.")
-    return path.read_bytes(), {"name": row["original_name"], "mime": row["mime_type"],
-                               "size_bytes": row["size_bytes"], "application_id": row["application_id"],
-                               "required_type": row["required_type"], "document_id": row["document_id"]}
+def read_file_for_staff(db: sqlite3.Connection, staff_user_id: int, file_id: int,
+                        purpose: str = "VIEW") -> tuple[bytes, dict]:
+    """The bytes of a SUBMITTED file for staff. Draft files stay private.
+
+    Checked before the file is opened: a supervisor may read any submitted file; a case worker only
+    files of applications assigned to them (not unassigned ones, not another worker's). The read is
+    written to audit_log with its purpose (VIEW, CHECK, ANALYSE; downloads via record_download).
+    """
+    if authz.role_of(db, staff_user_id) not in authz.STAFF:
+        raise authz.deny(db, staff_user_id, "Only case workers and supervisors can open submitted documents.",
+                         f"file {file_id} ({purpose.lower()})")
+    row = authz.require_document(db, staff_user_id, file_id, purpose)
+    data = _read_checked(db, staff_user_id, row)
+    authz.record_document_access(db, staff_user_id, row, purpose)
+    return data, {"name": row["original_name"], "mime": row["mime_type"],
+                  "size_bytes": row["size_bytes"], "application_id": row["application_id"],
+                  "required_type": row["required_type"], "document_id": row["document_id"],
+                  "file_id": row["file_id"]}
+
+
+def record_download(db: sqlite3.Connection, user_id: int, file_id: int) -> None:
+    """Log that staff downloaded the original (called by the download button). Checks access again."""
+    row = authz.require_document(db, user_id, file_id, "DOWNLOAD")
+    authz.record_document_access(db, user_id, row, "DOWNLOAD")

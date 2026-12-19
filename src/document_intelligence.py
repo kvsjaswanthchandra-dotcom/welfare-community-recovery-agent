@@ -328,7 +328,8 @@ def analyse_file(db: sqlite3.Connection, user_id: int, file_id: int, client=None
     """
     from src import case_service  # local import: case_service imports this module's results
     _require_case_worker(db, user_id)
-    data, meta = read_file_for_staff(db, user_id, file_id)
+    # read_file_for_staff checks the assignment BEFORE the file is opened, and logs the read.
+    data, meta = read_file_for_staff(db, user_id, file_id, purpose="ANALYSE")
     application_id = meta["application_id"]
     case_service.require_assigned(db, user_id, application_id)
     app = db.execute("SELECT a.scheme_id, p.name FROM applications a JOIN applicants p USING (applicant_id) "

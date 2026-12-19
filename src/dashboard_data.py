@@ -49,7 +49,7 @@ def open_database() -> sqlite3.Connection:
         connection.execute("SELECT 1 FROM applications LIMIT 1")
         connection.execute("SELECT 1 FROM issues LIMIT 1")
     except sqlite3.Error as error:
-        raise DatabaseUnavailable(f"The database could not be read ({error}).") from error
+        raise DatabaseUnavailable("The database could not be read.") from error  # details stay in the log
     return connection
 
 

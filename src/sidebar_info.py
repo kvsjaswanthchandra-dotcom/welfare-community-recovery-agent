@@ -48,6 +48,11 @@ def staff_applicant(db, role: str, user_id: int, page: str | None = None) -> Non
     if not application_id:
         st.caption("Open a case to see the applicant here.")
         return
+    from src import authz
+    if role == "CASE_WORKER" and not authz.can_open_case_file(db, user_id, application_id):
+        # Unassigned or someone else's case: no contact details in the sidebar (phase 1).
+        st.caption("Take this case to see the applicant's details.")
+        return
     try:
         if role == "CASE_WORKER" and page == "Case Workspace":
             a = case_service.case_file(db, user_id, application_id)["case"]["application"]

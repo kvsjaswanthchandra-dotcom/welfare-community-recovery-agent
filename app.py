@@ -13,9 +13,10 @@ from src import auth, bootstrap, citizen_auth_pages, citizen_portal, citizen_ser
 from src import dashboard_data as data
 from src import dashboard_pages as pages
 from src import sidebar_info, staff_auth_pages, staff_pages, staff_service, supervisor_pages, work_pages
-from src import session_cookie
+from src import safe_errors, session_cookie
 from src.display_names import clean
 from src.ui import inject_css, nav_icon
+from src.ui_components import e as escape_html
 
 CITIZEN, CASE_WORKER, SUPERVISOR = "CITIZEN", "CASE_WORKER", "SUPERVISOR"
 
@@ -123,27 +124,31 @@ def _forget_navigation(keys) -> None:
         st.session_state.pop(key, None)
 
 
-def sign_out_staff() -> None:
-    token = st.session_state.pop(staff_auth_pages.token_key(role), None)
-    st.session_state["_forget_cookie"] = True
+def _end_session(token: str | None, everywhere: bool) -> None:
+    """Revoke this session, or every session of the same account. Failures never show a raw error."""
     try:
         with data.database_session() as sign_out_db:
-            auth.sign_out(sign_out_db, token)
-    except (data.DatabaseUnavailable, sqlite3.Error):
+            if everywhere and token:
+                auth.sign_out_everywhere(sign_out_db, token)
+            else:
+                auth.sign_out(sign_out_db, token)
+    except (data.DatabaseUnavailable, sqlite3.Error, citizen_service.AccessDenied):
         pass
+
+
+def sign_out_staff(everywhere: bool = False) -> None:
+    token = st.session_state.pop(staff_auth_pages.token_key(role), None)
+    st.session_state["_forget_cookie"] = True
+    _end_session(token, everywhere)
     _forget_navigation((page_key, *STAFF_NAV_KEYS))
     leave_workspace()
 
 
-def sign_out_citizen() -> None:
-    """Revoke the session on the server, then return to the landing page."""
+def sign_out_citizen(everywhere: bool = False) -> None:
+    """Revoke the session on the server (or all of this account's sessions), then return to the landing page."""
     token = st.session_state.pop(citizen_auth_pages.TOKEN_KEY, None)
     st.session_state["_forget_cookie"] = True
-    try:
-        with data.database_session() as sign_out_db:
-            auth.sign_out(sign_out_db, token)
-    except (data.DatabaseUnavailable, sqlite3.Error):
-        pass
+    _end_session(token, everywhere)
     _forget_navigation(CITIZEN_NAV_KEYS)
     leave_workspace()
 
@@ -163,11 +168,10 @@ if role == CITIZEN:
                                   (citizen_user,)).fetchone()
             citizen_name = row["display_name"]
     except data.DatabaseUnavailable as problem:
-        st.error(f"{problem} Create it with `python -m src.seed`, then reload this page.")
+        st.error(safe_errors.database_unavailable(problem))
         st.stop()
     except sqlite3.Error as problem:
-        st.error("The citizen sign-in tables are missing or unreadable. Run "
-                 f"`python -m src.migrate --apply`. ({problem})")
+        st.error(safe_errors.database_unavailable(problem))
         st.stop()
 
 if role == CITIZEN:
@@ -188,11 +192,10 @@ if role != CITIZEN:
             staff_name = auth_db.execute("SELECT display_name FROM users WHERE user_id = ?",
                                          (staff_user,)).fetchone()["display_name"]
     except data.DatabaseUnavailable as problem:
-        st.error(f"{problem} Create it with `python -m src.seed`, then reload this page.")
+        st.error(safe_errors.database_unavailable(problem))
         st.stop()
     except sqlite3.Error as problem:
-        st.error("The staff sign-in tables are missing or unreadable. Run "
-                 f"`python -m src.migrate --apply`. ({problem})")
+        st.error(safe_errors.database_unavailable(problem))
         st.stop()
 
 if role != CITIZEN:
@@ -207,15 +210,15 @@ if role == CITIZEN:  # the citizen portal draws its own header and left-sidebar 
     except citizen_service.AccessDenied as problem:
         st.error(f"Access denied: {problem}")
     except data.DatabaseUnavailable as problem:
-        st.error(f"{problem} Create it with `python -m src.seed`, then reload this page.")
+        st.error(safe_errors.database_unavailable(problem))
     except sqlite3.Error as problem:
-        st.error(f"The database returned an error: {problem}")
+        st.error(safe_errors.database_error(problem, "citizen portal"))
     st.stop()
 
 with st.sidebar:
     st.markdown('<div class="brand"><span class="brand-mark">WR</span>'
                 '<div><div class="brand-name">Welfare Recovery</div>'
-                f'<div class="brand-sub">{label} workspace</div></div></div>',
+                f'<div class="brand-sub">{escape_html(label)} workspace</div></div></div>',
                 unsafe_allow_html=True)
     st.button("Switch role", key="switch_role", icon=":material/arrow_back:",
               width="stretch", on_click=leave_workspace)
@@ -223,6 +226,9 @@ with st.sidebar:
     st.caption(f"Signed in as **{clean(staff_name)}**")
     st.button("Sign out", key="sign_out", icon=":material/logout:", width="stretch",
               on_click=sign_out_staff)
+    st.button("Sign out of all devices", key="sign_out_all", icon=":material/devices_off:", width="stretch",
+              on_click=sign_out_staff, kwargs={"everywhere": True},
+              help="Ends this sign-in and every other open sign-in of your account, on any browser or device.")
 
     if st.session_state.get(page_key) not in role_pages:
         st.session_state[page_key] = next(iter(role_pages))
@@ -260,6 +266,6 @@ try:
             except citizen_service.AccessDenied as problem:
                 st.error(f"Access denied: {problem}")
 except data.DatabaseUnavailable as problem:
-    st.error(f"{problem} Create it with `python -m src.seed`, then reload this page.")
+    st.error(safe_errors.database_unavailable(problem))
 except sqlite3.Error as problem:
-    st.error(f"The database returned an error: {problem}")
+    st.error(safe_errors.database_error(problem, f"{role} workspace"))

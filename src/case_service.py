@@ -3,6 +3,10 @@
 Every function takes the signed-in user_id and checks the role in the database first.
 A case worker may read and change only applications assigned to them. Claiming an
 unassigned application assigns it to the claimant (one assignee at a time).
+Security phase 1: before a case is claimed or assigned, a case worker sees only the masked
+summary from unassigned_summary() (the same facts as the queue). The full case file, the
+citizen's submitted details and the original documents open only after assignment. The rules
+live in src/authz.py; opening a case file and every refusal are written to audit_log.
 
 Who decides what in this file
   * Python: the queue, the case file, the retrieval of previous resolved cases.
@@ -16,7 +20,7 @@ import json
 import sqlite3
 from datetime import datetime
 
-from src import ai_service, citizen_service, dashboard_data as data
+from src import ai_service, authz, citizen_service, dashboard_data as data
 from src.citizen_service import AccessDenied
 from src.dashboard_data import OPEN_STATUSES, issue_title
 from src.schemes import get_scheme_rules
@@ -119,33 +123,48 @@ def claim(db: sqlite3.Connection, user_id: int, application_id: str) -> None:
     if assignee(db, application_id) is not None:
         raise AccessDenied("This application already has a case worker.")
     now = _now()
-    with db:
-        db.execute("INSERT INTO case_assignments (application_id, case_worker_id, assigned_by_user_id, "
-                   "assigned_at) VALUES (?, ?, ?, ?)", (application_id, user_id, user_id, now))
-        db.execute("INSERT INTO audit_log (user_id, application_id, event_type, details, created_at) VALUES "
-                   "(?, ?, 'CASE_CLAIMED', 'Case worker took this application.', ?)", (user_id, application_id, now))
+    try:
+        with db:
+            db.execute("INSERT INTO case_assignments (application_id, case_worker_id, assigned_by_user_id, "
+                       "assigned_at) VALUES (?, ?, ?, ?)", (application_id, user_id, user_id, now))
+            db.execute("INSERT INTO audit_log (user_id, application_id, event_type, details, created_at) VALUES "
+                       "(?, ?, 'CASE_CLAIMED', 'Case worker took this application.', ?)", (user_id, application_id, now))
+    except sqlite3.IntegrityError:  # another case worker took it at the same moment
+        raise AccessDenied("This application already has a case worker.")
+
+
+def unassigned_summary(db: sqlite3.Connection, user_id: int, application_id: str) -> dict:
+    """The masked summary a case worker may see BEFORE taking a case: the same facts as the queue
+    (masked applicant name, scheme, stage, issue count and priority). No contact details, profile,
+    submitted form or documents."""
+    require_case_worker(db, user_id)
+    app = _application(db, application_id)
+    owner = assignee(db, application_id)
+    if owner is not None and owner != user_id:
+        raise authz.deny(db, user_id, "This application is assigned to another case worker.",
+                         f"summary of {application_id} assigned to another case worker", application_id)
+    row = _row(db, app)
+    row["new_submission"] = db.execute("SELECT 1 FROM application_details WHERE application_id = ?",
+                                       (application_id,)).fetchone() is not None
+    row["files_submitted"] = db.execute("SELECT COUNT(*) FROM uploaded_files WHERE application_id = ? "
+                                        "AND status = 'UPLOADED'", (application_id,)).fetchone()[0]
+    row["assigned_to_me"] = owner == user_id
+    return row
 
 
 # --- the case file ---------------------------------------------------------------------
 
 
 def _staff_read_check(db, user_id, application_id) -> str:
-    role = _role(db, user_id)
-    if role == SUPERVISOR:
-        _application(db, application_id)
-    elif role == CASE_WORKER:
-        _application(db, application_id)
-        owner = assignee(db, application_id)
-        if owner is not None and owner != user_id:
-            raise AccessDenied("This application is assigned to another case worker.")
-    else:
-        raise AccessDenied("Only staff can open a case file.")
-    return role
+    """Full case-file access: a supervisor, or the case worker the application is assigned to.
+    An unassigned application is refused for case workers (they get unassigned_summary instead)."""
+    return authz.require_case_file(db, user_id, application_id)
 
 
 def case_file(db: sqlite3.Connection, user_id: int, application_id: str) -> dict:
     """Everything a case worker or supervisor needs, with each part labelled by its source."""
     _staff_read_check(db, user_id, application_id)
+    authz.record_case_file_opened(db, user_id, application_id)
     case = data._load_case(db, application_id)
     files = [dict(r) for r in db.execute(
         "SELECT f.file_id, f.required_type, f.original_name, f.mime_type, f.size_bytes, f.uploaded_at, "

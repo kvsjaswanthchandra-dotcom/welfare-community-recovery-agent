@@ -44,7 +44,8 @@ def test_sidebar_holds_the_menu_pages_and_the_profile_summary_at_the_bottom(seed
     sidebar_nav = [b.label for b in at.sidebar.button if (b.key or '').startswith('nav_')]
     assert sidebar_nav == NAV_ITEMS  # every page is in the left sidebar
     keys = [b.key for b in at.sidebar.button]
-    assert keys[-2:] == ['sidebar_edit_profile', 'sign_out']  # Edit Profile and Sign Out come last
+    # Edit Profile and the two sign-out buttons come last (sign out of all devices added in security phase 1)
+    assert keys[-3:] == ['sidebar_edit_profile', 'sign_out', 'sign_out_all']
     assert not [b for b in at.main.button if (b.key or '').startswith('nav_')]  # no duplicate top navigation
     assert any('My profile' in m.value for m in at.sidebar.markdown)
     assert any('Welfare Application &amp; Recovery Agent' in m.value for m in at.main.markdown)

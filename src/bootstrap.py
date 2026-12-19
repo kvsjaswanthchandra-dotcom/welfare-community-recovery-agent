@@ -5,6 +5,8 @@ database is kept out of Git. On the first page load this builds it from the synt
 data/synthetic, exactly like `python -m src.seed`. An existing database is never changed: if the
 file is there, nothing happens. The file is built under a temporary name and then moved into
 place, so a half-built database is never used.
+In production mode (src/app_mode.py, the default) the sample records are loaded but NO demo login
+with a published password is created; staff logins are then made with `python -m src.accounts`.
 """
 
 import os

@@ -8,7 +8,7 @@ import sqlite3
 
 import streamlit as st
 
-from src import auth, demo_login
+from src import auth, demo_login, rate_limit
 from src.ui_components import e, page_header
 
 TOKEN_KEY = "citizen_token"
@@ -38,7 +38,7 @@ def render_entry(db: sqlite3.Connection, leave) -> None:
                                      autocomplete="current-password")
             if st.form_submit_button("Sign in", type="primary", width="stretch"):
                 try:
-                    _start(auth.sign_in(db, login, password)["token"])
+                    _start(auth.sign_in(db, login, password, client=rate_limit.current_client())["token"])
                     st.rerun()
                 except auth.AuthFailed as problem:
                     st.error(str(problem))

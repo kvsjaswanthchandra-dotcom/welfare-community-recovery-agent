@@ -120,8 +120,11 @@ def test_account_locks_after_five_failures_and_right_password_is_then_refused(db
     for _ in range(auth.MAX_FAILED):
         with pytest.raises(auth.AuthFailed):
             auth.sign_in(db, "priya.test@example.org", "WrongPass1")
-    with pytest.raises(auth.AuthFailed, match="Too many"):
+    # Security phase 1: the locked account gets the same generic message as a wrong password,
+    # so the message does not reveal that the account exists or is locked.
+    with pytest.raises(auth.AuthFailed) as problem:
         auth.sign_in(db, "priya.test@example.org", "Sunrise2026")
+    assert str(problem.value) == auth.GENERIC_FAILURE
 
 
 def test_successful_sign_in_resets_failed_attempts(db):

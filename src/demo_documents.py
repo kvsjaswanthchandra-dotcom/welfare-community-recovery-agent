@@ -24,6 +24,10 @@ LAND_KINDS = ("LAND_RECORD_EXTRACT", "RECORD_OF_RIGHTS", "PATTADAR_PASSBOOK", "A
 
 
 def enabled() -> bool:
+    """Sample documents and "fill with sample data" helpers: demo mode only, and only if the setting allows."""
+    from src import app_mode
+    if not app_mode.is_demo():
+        return False
     try:
         return bool(json.loads(SETTINGS_FILE.read_text(encoding="utf-8")).get("sample_documents", True))
     except (OSError, ValueError):
