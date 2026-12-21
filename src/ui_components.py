@@ -93,15 +93,99 @@ def page_header(title: str, caption: str | None = None, eyebrow: str | None = No
         st.caption(caption)
 
 
-def stat_card_html(label: str, value: object) -> str:
+# Icons and tones for stat cards, chosen from the label so every existing caller gets them.
+STAT_STYLE = [
+    ("correction", "build", "terracotta"), ("overdue", "schedule", "terracotta"), ("escalat", "priority_high", "terracotta"),
+    ("problem", "error", "terracotta"), ("waiting", "hourglass_top", "gold"), ("pending", "pending_actions", "gold"),
+    ("review", "rule", "gold"), ("unassigned", "inbox", "gold"), ("open issue", "report", "gold"),
+    ("draft", "edit_note", "stone"), ("resolved", "task_alt", "forest"), ("completed", "task_alt", "forest"),
+    ("in progress", "autorenew", "info"), ("assigned", "assignment_ind", "forest"), ("total", "folder_open", "forest"),
+    ("all applications", "folder_open", "forest"), ("application", "description", "forest"), ("stage", "timeline", "info"),
+    ("submitted", "event_available", "info"), ("ai", "auto_awesome", "ai"), ("provider", "hub", "ai"),
+    ("model", "memory", "ai"), ("document", "description", "info"), ("case worker", "groups", "info"),
+    ("action", "task", "forest"), ("decision", "gavel", "forest"),
+]
+
+
+def stat_style(label: str) -> tuple[str, str]:
+    low = label.lower()
+    return next(((icon, tone) for word, icon, tone in STAT_STYLE if word in low), ("insights", "forest"))
+
+
+def stat_card_html(label: str, value: object, icon: str | None = None, tone: str | None = None) -> str:
     shown = f"{value:,}" if isinstance(value, int) else e(value)
     long = " long" if len(str(shown)) > 11 else ""
-    return f'<div class="stat"><div class="stat-value{long}">{shown}</div><div class="stat-label">{e(label)}</div></div>'
+    if long:  # let identifiers such as DOC_VERIFICATION wrap after an underscore, not mid-word
+        shown = shown.replace("_", "_<wbr>")
+    auto_icon, auto_tone = stat_style(label)
+    icon, tone = e(icon or auto_icon), tone if tone in TONES | {"info"} else auto_tone
+    return (f'<div class="stat"><span class="stat-ico {tone}" aria-hidden="true">{icon}</span>'
+            f'<div class="stat-body"><div class="stat-value{long}">{shown}</div>'
+            f'<div class="stat-label">{e(label)}</div></div></div>')
 
 
-def stat_cards(items: list[tuple[str, object]]) -> None:
-    for column, (label, value) in zip(st.columns(len(items)), items):
-        column.markdown(stat_card_html(label, value), unsafe_allow_html=True)
+def stat_cards(items: list[tuple]) -> None:
+    """A row of stat cards. Each item is (label, value) or (label, value, icon, tone)."""
+    for column, item in zip(st.columns(len(items)), items):
+        column.markdown(stat_card_html(*item), unsafe_allow_html=True)
+
+
+def banner(key: str, eyebrow: str | None = None):
+    """A dashboard banner (navy and teal) around the page title. Use as a context manager."""
+    box = st.container(key=f"banner_{key}")
+    if eyebrow:
+        box.markdown(f'<div class="section-label">{e(eyebrow)}</div>', unsafe_allow_html=True)
+    return box
+
+
+def priority_colors() -> dict:
+    """Chart colours for P1-P4 in the active theme."""
+    return {p: chart_tone(p) for p in ("P1", "P2", "P3", "P4")}
+
+
+def section_head(title: str, icon: str | None = None, note: str | None = None) -> None:
+    """A section title with an optional Material icon and a short note on the right."""
+    ico = f'<span class="i" aria-hidden="true">{e(icon)}</span>' if icon else ""
+    side = f'<span class="s">{e(note)}</span>' if note else ""
+    st.markdown(f'<div class="sec-head"><span class="t">{ico}{e(title)}</span>{side}</div>', unsafe_allow_html=True)
+
+
+def bar_chart(rows: list[dict], x: str, y: str, *, horizontal: bool = False, height: int = 240,
+              color_by: str | None = None, colors: dict | None = None) -> None:
+    """A bar chart drawn in the colours of the active theme (Vega-Lite through Altair)."""
+    import altair as alt
+    import pandas as pd
+    from src.theme import chart_colors
+    from src.ui import current_theme
+    c = chart_colors(current_theme())
+    frame = pd.DataFrame(rows)
+    if frame.empty:
+        empty_state("Nothing to chart yet.")
+        return
+    color = alt.value(c["bar"])
+    if color_by:
+        domain = list(colors) if colors else sorted(frame[color_by].unique())
+        rng = [colors[k] for k in domain] if colors else c["series"][:len(domain)]
+        color = alt.Color(f"{color_by}:N", scale=alt.Scale(domain=domain, range=rng), legend=None)
+    cat = alt.X(f"{x}:N", sort=None, title=None) if not horizontal else alt.Y(f"{x}:N", sort="-x", title=None)
+    val = alt.Y(f"{y}:Q", title=None) if not horizontal else alt.X(f"{y}:Q", title=None)
+    chart = (alt.Chart(frame).mark_bar(cornerRadiusEnd=5)
+             .encode(**({"x": cat, "y": val} if not horizontal else {"y": cat, "x": val}), color=color,
+                     tooltip=[alt.Tooltip(f"{x}:N"), alt.Tooltip(f"{y}:Q")])
+             .properties(height=height, background="transparent")
+             .configure_view(stroke=None)
+             .configure_axis(labelColor=c["text"], titleColor=c["muted"], gridColor=c["grid"], domainColor=c["grid"],
+                             tickColor=c["grid"], labelFont="Inter", labelFontSize=12, labelLimit=220)
+             .configure_axisX(labelAngle=0))
+    st.altair_chart(chart, width="stretch", theme=None)
+
+
+def chart_tone(name: str) -> str:
+    """A theme colour for a chart category (priority or status)."""
+    from src.theme import chart_colors
+    from src.ui import current_theme
+    c = chart_colors(current_theme())
+    return {"P1": c["danger"], "P2": c["warning"], "P3": c["bar"], "P4": c["neutral"]}.get(name, c["bar"])
 
 
 def case_card_html(title: str, meta: str, priority: str | None = None,

@@ -11,6 +11,7 @@ from src import staff_service as svc
 from src.ui import (
     empty_state, metric_row, page_header, priority_badge, show_table, status_badge,
 )
+from src.ui_components import bar_chart, priority_colors, section_head
 
 NO_DATA = "The database has no applications yet. Load the sample data with `python -m src.seed`."
 
@@ -28,14 +29,18 @@ def render_sup_overview(db, user_id: int) -> None:
                 ("Open issues", o["open_issues"]),
                 ("Overdue applications", o["overdue_applications"]),
                 ("Actions pending approval", o["actions_pending_approval"])])
-    left, right = st.columns(2)
-    with left:
-        st.subheader("Applications by use case")
+    left, right = st.columns([1.25, 1], gap="large")
+    with left, st.container(border=True, key="tile_sup_usecase"):
+        section_head("Applications by use case", "category")
+        bar_chart([{"Use case": e["use_case"], "Open issues": e["open_issues"]} for e in o["by_use_case"]],
+                  "Use case", "Open issues", horizontal=True, height=200)
         show_table([{"Use case": e["use_case"], "Applications": e["applications"],
                      "Open issues": e["open_issues"], "Resolved": e["resolved_issues"]}
                     for e in o["by_use_case"]])
-    with right:
-        st.subheader("Open issues by priority")
+    with right, st.container(border=True, key="tile_sup_priority"):
+        section_head("Open issues by priority", "priority_high", "P1 is the most urgent")
+        bar_chart([{"Priority": p, "Open issues": n} for p, n in o["by_priority"].items()],
+                  "Priority", "Open issues", height=220, color_by="Priority", colors=priority_colors())
         show_table([{"Priority": priority_badge(p), "Open issues": n}
                     for p, n in o["by_priority"].items()])
 
@@ -122,6 +127,8 @@ def render_workload(db, user_id: int) -> None:
     if not w["workers"]:
         empty_state("No case workers are recorded.")
     else:
+        bar_chart([{"Case worker": r["case_worker"], "Assigned": r["assigned"]} for r in w["workers"]],
+                  "Case worker", "Assigned", horizontal=True, height=max(120, 42 * len(w["workers"])))
         show_table([{"Case worker": r["case_worker"], "Assigned": r["assigned"],
                      "Pending approval": r["pending_approval"],
                      "Approved, not done": r["approved_not_done"], "Completed": r["completed"]}

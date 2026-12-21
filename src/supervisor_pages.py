@@ -17,7 +17,7 @@ from src import dashboard_data as data
 from src import dashboard_pages, decision_service as decisions, staff_pages as sp, staff_service as svc
 from src import work_pages as wp
 from src.ui import priority_badge, show_table, status_badge
-from src.ui_components import empty_state, page_header, without_page_header
+from src.ui_components import banner, empty_state, page_header, without_page_header
 
 ASSIGNABLE = ("SUBMITTED", "ACTIVE")  # the statuses Assign Cases offers
 
@@ -32,8 +32,9 @@ def _tabs(names: list[str], state_key: str):
 
 
 def render_overview(db, user_id: int) -> None:
-    page_header("Overview", "Live figures from the database. Open means open or awaiting verification.",
-                eyebrow="Supervisor")
+    with banner("sup_overview"):
+        page_header("Overview", "Pending reviews, decisions and case monitoring across every application.",
+                    eyebrow="Supervisor console")
     summary, workload = st.tabs(["Summary", "Workload"])
     with without_page_header():
         with summary:

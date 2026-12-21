@@ -1,13 +1,24 @@
-# Blue glassmorphism theme. Extra CSS (glass surfaces, gradients) lives in src/theme.py.
+# Navy and teal theme. Light/dark palettes and extra CSS live in src/theme.py.
 [theme]
 base = "light"
-primaryColor = "#2563EB"
-backgroundColor = "#EAF2FF"
-secondaryBackgroundColor = "#F5F9FF"
-textColor = "#172B4D"
+primaryColor = "#0F766E"
+backgroundColor = "#F4F7FB"
+secondaryBackgroundColor = "#F1F5F9"
+textColor = "#0F172A"
 font = "sans serif"
-chartCategoricalColors = ["#2563EB", "#38BDF8", "#142B4A", "#64748B", "#3B82F6", "#D98E04"]
-chartSequentialColors = ["#EFF6FF", "#DBEAFE", "#BFDBFE", "#93C5FD", "#60A5FA", "#3B82F6", "#2563EB", "#1D4ED8", "#1E40AF", "#142B4A"]
+# Soft slate borders read well on both the light and the dark palette.
+borderColor = "rgba(148, 163, 184, 0.38)"
+dataframeBorderColor = "rgba(148, 163, 184, 0.38)"
+chartCategoricalColors = ["#0F766E", "#2DD4BF", "#0B1F3A", "#64748B", "#14B8A6", "#D97706"]
+chartSequentialColors = ["#F0FDFA", "#CCFBF1", "#99F6E4", "#5EEAD4", "#2DD4BF", "#14B8A6", "#0D9488", "#0F766E", "#115E59", "#0B1F3A"]
+
+# The sidebar stays deep navy in both themes.
+[theme.sidebar]
+backgroundColor = "#071A33"
+secondaryBackgroundColor = "#0F2A44"
+textColor = "#DCE6F2"
+primaryColor = "#2DD4BF"
+borderColor = "rgba(148, 163, 184, 0.28)"
 
 [server]
 headless = true

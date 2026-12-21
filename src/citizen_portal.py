@@ -17,8 +17,9 @@ from src import citizen_ai, citizen_doc_ui, citizen_documents, sidebar_info
 from src import demo_documents, display_names, doc_verification_ui, document_verification, sample_fill
 from src.dashboard_data import demo_date
 from src.schemes import UnknownScheme, load_scheme_config
+from src.ui import theme_toggle
 from src.ui_components import (ai_not_run_panel, ai_panel, badge, e, empty_state, page_header,
-                               rule_panel, stat_cards, timeline_html)
+                               rule_panel, section_head, stat_cards, timeline_html)
 
 PAGE_KEY = "citizen_page"
 NAV_ITEMS = ["Home", "Explore Schemes", "My Profile", "Check Eligibility", "My Applications",
@@ -40,25 +41,29 @@ NOT_BUILT = ("Stages and messages show progress and are recorded by staff. A per
 
 PORTAL_CSS = """
 <style>
-.st-key-portal_header { background:linear-gradient(135deg,#142B4A,#1D4ED8); box-shadow:0 12px 30px rgba(20,43,74,.22); border-radius:18px; padding:.55rem 1rem;
-  margin-bottom:.4rem; }
-.st-key-portal_header * { color:var(--ivory-light); }
-.st-key-portal_header button { border-color:rgba(241,233,216,.45) !important; background:transparent !important; }
-.st-key-portal_header button:hover { background:rgba(241,233,216,.14) !important; }
+.st-key-portal_header { background:var(--surface); border:1px solid var(--border); box-shadow:var(--shadow);
+  border-radius:16px; padding:.5rem .9rem; margin-bottom:.6rem; }
 .st-key-portal_header .brand { margin:0; }
-/* Line up the brand, the signed-in name and the button on one centre line. */
+.st-key-portal_header .brand-name { color:var(--heading); }
+.st-key-portal_header .brand-sub { color:var(--muted); opacity:1; }
+/* Line up the brand, the signed-in name and the buttons on one centre line. */
 .st-key-portal_header [data-testid="stHorizontalBlock"] { align-items:center; }
 .st-key-portal_header [data-testid="stColumn"] > div { justify-content:center; }
 .st-key-portal_header [data-testid="stMarkdownContainer"],
 .st-key-portal_header [data-testid="stMarkdownContainer"] p { margin:0 !important; padding:0; }
-.st-key-portal_header .stButton button { min-height:2.5rem; }
-.portal-who { text-align:right; font-size:.85rem; opacity:.9; line-height:1.3; }
+.st-key-portal_header .stButton button { min-height:2.4rem; }
+.portal-who { display:flex; align-items:center; justify-content:flex-end; gap:.6rem; font-size:.85rem;
+  color:var(--text-2); line-height:1.25; }
+.portal-who .avatar { width:2.1rem; height:2.1rem; border-radius:50%; display:inline-flex; align-items:center;
+  justify-content:center; font-weight:700; font-size:.8rem; background:var(--primary-soft); color:var(--primary-ink); flex:none; }
+.portal-who small { display:block; color:var(--muted); font-size:.72rem; }
 [data-testid="stSidebarUserContent"] { min-height:calc(100vh - 3rem); display:flex; flex-direction:column; }
 [data-testid="stSidebarUserContent"] > [data-testid="stVerticalBlock"] { flex:1 1 auto; display:flex; flex-direction:column; }
 .st-key-sidebar_bottom { margin-top:auto; padding-top:.6rem; }
 .block-container { max-width:1280px; }
-.scheme-icon { font-family:'Material Symbols Rounded'; font-size:1.6rem; color:var(--forest);
-  line-height:1; }
+.scheme-icon { font-family:'Material Symbols Rounded'; font-size:1.5rem; color:var(--primary); line-height:1;
+  display:inline-flex; width:2.6rem; height:2.6rem; align-items:center; justify-content:center; border-radius:12px;
+  background:var(--primary-soft); margin-bottom:.35rem; }
 .scheme-title { font-family:'Inter',system-ui,sans-serif; font-size:1.2rem; color:var(--forest-deep);
   font-weight:600; margin:.1rem 0 .2rem; }
 .scheme-group { color:var(--stone); font-size:.85rem; margin-bottom:.4rem; }
@@ -87,6 +92,30 @@ PORTAL_CSS = """
 .kv { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,2fr); gap:.25rem .8rem; font-size:.9rem; }
 button:disabled, button[disabled] { opacity:.4 !important; cursor:not-allowed !important; }
 .kv dt { color:var(--stone); } .kv dd { margin:0; }
+.home-app { display:flex; align-items:center; gap:.85rem; padding-bottom:.3rem; }
+.home-app .app-main { flex:1 1 auto; min-width:0; }
+.home-app .app-name { font-weight:650; color:var(--heading); }
+.home-app .app-meta { color:var(--muted); font-size:.8rem; }
+.doc-pill { display:inline-flex; align-items:center; gap:.3rem; font-size:.76rem; color:var(--text-2);
+  background:var(--surface-2); border:1px solid var(--border); border-radius:999px; padding:.1rem .55rem; margin-top:.3rem; }
+.doc-pill i { font-family:'Material Symbols Rounded'; font-style:normal; font-size:.95rem; }
+.doc-pill.ok i { color:var(--success); } .doc-pill.wait i { color:var(--warning); } .doc-pill.bad i { color:var(--danger); }
+.stApp [class*="st-key-chatbox_"] { background:var(--surface); box-shadow:var(--shadow); padding:1.1rem 1.2rem; }
+.chat-head { display:flex; align-items:flex-start; gap:.8rem; margin-bottom:.4rem; }
+.chat-head > div { flex:1 1 auto; }
+.chat-ico { font-family:'Material Symbols Rounded'; font-size:1.35rem; width:2.5rem; height:2.5rem; flex:none; display:inline-flex;
+  align-items:center; justify-content:center; border-radius:12px; background:var(--ai-soft); color:var(--ai); }
+.chat-title { font-family:var(--font-heading); font-weight:700; color:var(--heading); font-size:1.08rem; }
+.chat-sub { color:var(--muted); font-size:.82rem; line-height:1.45; }
+.chat-hint { color:var(--text-2); font-size:.82rem; margin:.3rem 0 .1rem; }
+.stApp [class*="st-key-ask_suggest_"] button { border-radius:999px !important; font-size:.82rem; min-height:2.3rem;
+  background:var(--surface-2) !important; }
+.stApp [class*="st-key-ask_suggest_"] button:hover { border-color:var(--primary) !important; }
+.update-row { display:flex; gap:.7rem; padding:.55rem 0; border-bottom:1px solid var(--border); }
+.update-row:last-child { border-bottom:0; }
+.update-row .dot { flex:none; width:.55rem; height:.55rem; border-radius:50%; background:var(--primary); margin-top:.45rem;
+  box-shadow:0 0 0 4px var(--primary-soft); }
+.update-row .what { font-size:.88rem; color:var(--text); } .update-row .when { font-size:.75rem; color:var(--muted); }
 @media (max-width: 700px) {
   .crit-row { grid-template-columns:1fr 1fr; }
   .crit-row.head { display:none; }
@@ -173,13 +202,17 @@ def render_header(name: str, leave) -> None:
     """Top branding bar with the project name. Navigation lives in the left sidebar."""
     st.markdown(PORTAL_CSS, unsafe_allow_html=True)
     with st.container(key="portal_header"):
-        brand, who, back = st.columns([4, 2.6, 1.6], vertical_alignment="center")
+        brand, who, theme, back = st.columns([4, 2.6, 1.3, 1.4], vertical_alignment="center")
         brand.markdown('<div class="brand"><span class="brand-mark">WR</span><div>'
                        '<div class="brand-name">Welfare Application &amp; Recovery Agent</div>'
                        '<div class="brand-sub">Citizen portal</div></div></div>',
                        unsafe_allow_html=True)
-        who.markdown(f'<div class="portal-who">Signed in as <strong>{e(name)}</strong></div>',
+        initials = "".join(part[0] for part in name.split()[:2]).upper() or "?"
+        who.markdown(f'<div class="portal-who"><span class="avatar" aria-hidden="true">{e(initials)}</span>'
+                     f'<div>Signed in as <strong>{e(name)}</strong><small>Citizen</small></div></div>',
                      unsafe_allow_html=True)
+        with theme:
+            theme_toggle("portal", stretch=True)
         back.button("Switch role", key="switch_role", icon=":material/arrow_back:",
                     width="stretch", on_click=leave)
 
@@ -215,7 +248,7 @@ def render_sidebar(db, user_id: int, current: str, sign_out) -> None:
 def _scheme_summary_cards() -> None:
     schemes = list(_schemes().values())
     for column, s in zip(st.columns(len(schemes)), schemes):
-        with column.container(border=True):
+        with column.container(border=True, key=f"tile_scheme_{s['scheme_id']}"):
             st.markdown(f'<span class="scheme-icon">{e(s["icon"])}</span>'
                         f'<div class="scheme-title">{e(s["name"])}</div>'
                         f'<div class="scheme-group">{e(s["intended_group"])}</div>',
@@ -225,16 +258,61 @@ def _scheme_summary_cards() -> None:
                       on_click=go, args=("Explore Schemes",), kwargs={"scheme_detail": s["scheme_id"]})
 
 
+def _doc_pill(row: dict) -> str:
+    """Document status of one application, from the stored checks (no AI)."""
+    if row["kind"] == "draft":
+        if row.get("blocked_documents"):
+            return f'<span class="doc-pill bad"><i>error</i>{row["blocked_documents"]} document(s) to replace</span>'
+        done, need = row.get("documents_uploaded", 0), row.get("documents_required", 0)
+        tone, icon = ("ok", "task_alt") if need and done >= need else ("wait", "upload_file")
+        return f'<span class="doc-pill {tone}"><i>{icon}</i>{done} of {need} documents uploaded</span>'
+    if row["state"] == "CORRECTION_REQUIRED":
+        return '<span class="doc-pill bad"><i>error</i>Correction requested</span>'
+    if row.get("pending_reviews"):
+        return f'<span class="doc-pill wait"><i>person_search</i>{row["pending_reviews"]} document(s) being checked</span>'
+    return '<span class="doc-pill ok"><i>verified</i>Documents checked</span>'
+
+
+def _home_app_row(row: dict) -> None:
+    text, tone, icon = DASH_STATE[row["state"]]
+    with st.container(border=True, key=f"homeapp_card_{row['id']}"):
+        info, action = st.columns([3.4, 1], vertical_alignment="center")
+        info.markdown(f'<div class="home-app"><span class="app-ico {tone}">{icon}</span><div class="app-main">'
+                      f'<div class="app-name">{e(row["scheme_name"])} {badge(text, tone)}</div>'
+                      f'<div class="app-meta">{e(row["id"])} · {e(row["next_action"])}</div>'
+                      f'{_progress(row["percent"])}{_doc_pill(row)}</div></div>',
+                      unsafe_allow_html=True)
+        with action:
+            if row["kind"] == "draft":
+                st.button("Continue", key=f"homeapp_{row['id']}", width="stretch", icon=":material/play_arrow:",
+                          on_click=_resume, args=(row["id"],))
+            else:
+                urgent = row["state"] == "CORRECTION_REQUIRED"
+                st.button("Fix now" if urgent else "Track", key=f"homeapp_{row['id']}", width="stretch",
+                          type="primary" if urgent else "secondary",
+                          icon=":material/build:" if urgent else ":material/timeline:",
+                          on_click=go, args=("Track Application",), kwargs={"app": row["id"]})
+
+
 def render_home(db, user_id: int) -> None:
+    st.markdown(DASH_CSS, unsafe_allow_html=True)
     profile = ps.get_profile(db, user_id)
     first = (profile["full_name"] or "there").split()[0]
-    page_header(f"Welcome, {first}", "Your applications, messages and next steps in one place.",
-                eyebrow="Home")
+    with st.container(key="banner_home"):
+        text, actions = st.columns([3, 1.5], vertical_alignment="center")
+        with text:
+            page_header(f"Welcome, {first}", "Your applications, documents, messages and next steps in one place.",
+                        eyebrow="Citizen dashboard")
+        with actions:
+            st.button("Start application", key="home_start", type="primary", icon=":material/add:",
+                      width="stretch", on_click=go, args=("New Application",), kwargs={"draft": None})
+            st.button("Check eligibility", key="home_check", icon=":material/fact_check:",
+                      width="stretch", on_click=go, args=("Check Eligibility",))
     done = ps.completion(profile)
     if st.session_state.pop("citizen_profile_saved", False):
         st.success("Profile saved. You can now check eligibility and apply.")
     if not profile["complete"]:
-        with st.container(border=True):
+        with st.container(border=True, key="tile_home_profile"):
             st.markdown(f"**Your profile is {done['percent']}% complete**")
             st.markdown(_progress(done["percent"]), unsafe_allow_html=True)
             st.caption("Still needed: " + ", ".join(done["missing"][:6]) + (" and more" if len(done["missing"]) > 6 else "") + ".")
@@ -243,16 +321,30 @@ def render_home(db, user_id: int) -> None:
 
     mine, drafts = apps.list_my_applications(db, user_id), apps.list_drafts(db, user_id)
     open_apps = [a for a in mine if a["application_status"] in apps.OPEN_STATUSES]
-    stat_cards([("Drafts", len(drafts)), ("In progress", len(open_apps)), ("All applications", len(mine))])
+    rows = apps.application_overview(db, user_id)
+    action_needed = sum(r["state"] == "CORRECTION_REQUIRED" for r in rows)
+    stat_cards([("Drafts", len(drafts)), ("In progress", len(open_apps)),
+                ("Action needed", action_needed, "priority_high", "terracotta" if action_needed else "stone"),
+                ("All applications", len(mine))])
 
     left, right = st.columns([3, 2], gap="large")
     with left:
-        st.subheader("What needs your attention")
+        section_head("My applications", "folder_open", f"{len(rows)} in total" if rows else None)
+        if not rows:
+            empty_state("You have no applications yet.", "Start an application, or explore the schemes below first.")
+        order = ["CORRECTION_REQUIRED", "DRAFT", "PENDING_REVIEW", "IN_PROGRESS", "CLOSED", "WITHDRAWN"]
+        for row in sorted(rows, key=lambda r: order.index(r["state"]))[:4]:
+            _home_app_row(row)
+        if rows:
+            st.button("View all applications", key="homeapp_all", type="tertiary", icon=":material/arrow_forward:",
+                      on_click=go, args=("My Applications",))
+    with right:
+        section_head("What needs your attention", "notifications_active")
         todo = apps.pending_actions(db, user_id)
         if not todo:
             empty_state("Nothing is waiting for you.", "New requests will appear here.")
         for i, item in enumerate(todo):
-            with st.container(border=True):
+            with st.container(border=True, key=f"tile_home_todo_{i}"):
                 st.markdown(f"**{e(item['title'])}**")
                 st.caption(item["detail"])
                 if item["kind"] == "draft":
@@ -261,16 +353,17 @@ def render_home(db, user_id: int) -> None:
                 else:
                     st.button("Open tracking", key=f"home_fix_{i}", on_click=go,
                               args=("Track Application",), kwargs={"app": item["application_id"]})
-    with right:
-        st.subheader("Recent updates")
+        section_head("Recent updates", "history")
         updates = svc.get_dashboard(db, user_id)["latest_updates"][:4] if mine else []
         if not updates:
             empty_state("No updates yet.", "Stage changes and approved messages show up here.")
-        for u in updates:
-            st.markdown(f"**{e(u['application_id'])}** &middot; {e(u['event'])}", unsafe_allow_html=True)
-            st.caption(u["when"])
+        else:
+            st.markdown("".join(f'<div class="update-row"><span class="dot"></span><div>'
+                                f'<div class="what"><strong>{e(u["application_id"])}</strong> · {e(u["event"])}</div>'
+                                f'<div class="when">{e(u["when"])}</div></div></div>' for u in updates),
+                        unsafe_allow_html=True)
 
-    st.subheader("Explore schemes")
+    section_head("Explore schemes", "travel_explore")
     _scheme_summary_cards()
     _ai_status_panel(db, user_id)
 
@@ -515,35 +608,58 @@ def chat_key(user_id: int, scheme_id: str) -> str:
     return f"scheme_chat_{user_id}_{scheme_id}"
 
 
+CHAT_SUGGESTIONS = ("Which documents do I need?", "Who can apply for this scheme?",
+                    "What can I do if I don't have one of the documents?")
+
+
+def _suggest(scheme_id: str, question: str) -> None:
+    st.session_state[f"ask_pending_{scheme_id}"] = question
+
+
 def _scheme_chat(db, user_id: int, scheme_id: str) -> None:
-    st.markdown("**Ask about this scheme**")
-    st.caption("Answers come only from this scheme's configured rules and documents. "
-               "You can ask follow-up questions; the conversation is kept until you sign out.")
     key = chat_key(user_id, scheme_id)
     turns = st.session_state.setdefault(key, [])
-    for turn in turns:
-        with st.chat_message("user"):
-            st.text(turn["question"])
-        with st.chat_message("assistant"):
-            ai_panel("Answer from scheme information", turn["answer"], model=turn["model"],
-                     call_id=turn["call_id"], created=turn["created_at"])
-    with st.form(f"ask_form_{scheme_id}", clear_on_submit=True, border=False):
-        question = st.text_input("Your question", key=f"ask_{scheme_id}", max_chars=300,
-                                 placeholder="For example: I don't have identity proof with me. What can I do?")
-        asked = st.form_submit_button("Ask", key=f"ask_btn_{scheme_id}")
-    if asked and question.strip():
-        with st.spinner("Asking the AI service…"):
-            answer = ai_service.answer_scheme_question(db, user_id, scheme_id, question, history=turns)
-        if answer["status"] == "OK":
-            turns.append({"question": " ".join(question.split())[:300], "answer": answer["result"]["answer"],
-                          "topic": answer["result"].get("topic"), "model": answer["model"],
-                          "call_id": answer["call_id"], "created_at": answer["created_at"]})
+    with st.container(border=True, key=f"chatbox_{scheme_id}"):
+        st.markdown('<div class="chat-head"><span class="chat-ico" aria-hidden="true">forum</span><div>'
+                    '<div class="chat-title">Ask about this scheme</div>'
+                    '<div class="chat-sub">Answers come only from this scheme\'s configured rules and documents. '
+                    'You can ask follow-up questions; the conversation is kept until you sign out.</div></div>'
+                    f'{badge("AI assistant", "ai")}</div>', unsafe_allow_html=True)
+        if not turns:
+            st.markdown('<div class="chat-hint">Try one of these, or type your own question below.</div>',
+                        unsafe_allow_html=True)
+            for i, (column, text) in enumerate(zip(st.columns(len(CHAT_SUGGESTIONS)), CHAT_SUGGESTIONS)):
+                column.button(text, key=f"ask_suggest_{scheme_id}_{i}", width="stretch", type="secondary",
+                              on_click=_suggest, args=(scheme_id, text))
+        for turn in turns:
+            with st.chat_message("user"):
+                st.text(turn["question"])
+            with st.chat_message("assistant"):
+                ai_panel("Answer from scheme information", turn["answer"], model=turn["model"],
+                         call_id=turn["call_id"], created=turn["created_at"])
+        with st.form(f"ask_form_{scheme_id}", clear_on_submit=True, border=False):
+            ask, send = st.columns([5, 1], vertical_alignment="bottom")
+            question = ask.text_input("Your question", key=f"ask_{scheme_id}", max_chars=300,
+                                      placeholder="For example: I don't have identity proof with me. What can I do?")
+            asked = send.form_submit_button("Ask", key=f"ask_btn_{scheme_id}", type="primary",
+                                            icon=":material/send:", width="stretch")
+        pending = st.session_state.pop(f"ask_pending_{scheme_id}", None)
+        if pending:
+            question, asked = pending, True
+        if asked and question.strip():
+            with st.spinner("Asking the AI service…"):
+                answer = ai_service.answer_scheme_question(db, user_id, scheme_id, question, history=turns)
+            if answer["status"] == "OK":
+                turns.append({"question": " ".join(question.split())[:300], "answer": answer["result"]["answer"],
+                              "topic": answer["result"].get("topic"), "model": answer["model"],
+                              "call_id": answer["call_id"], "created_at": answer["created_at"]})
+                st.rerun()
+            else:
+                st.error(answer["message"])
+        if turns and st.button("Clear conversation", key=f"ask_clear_{scheme_id}", type="tertiary",
+                               icon=":material/delete_sweep:"):
+            st.session_state[key] = []
             st.rerun()
-        else:
-            st.error(answer["message"])
-    if turns and st.button("Clear conversation", key=f"ask_clear_{scheme_id}"):
-        st.session_state[key] = []
-        st.rerun()
 
 
 def _check_actions(check: dict) -> None:
@@ -1005,12 +1121,14 @@ DASH_CSS = """<style>
 .app-row { display:flex; align-items:center; gap:.9rem; }
 .app-ico { flex:0 0 auto; display:inline-flex; align-items:center; justify-content:center; width:2.6rem; height:2.6rem;
   border-radius:12px; font-family:'Material Symbols Rounded'; font-size:1.4rem; }
-.app-ico.stone { background:#E8EEF8; color:#334155; } .app-ico.terracotta { background:#FDE2E2; color:#B42323; }
-.app-ico.gold { background:#FEF0CC; color:#9A6400; } .app-ico.forest { background:#DBEAFE; color:#1E40AF; }
-.app-name { font-weight:650; color:var(--forest-deep); font-size:1.02rem; }
-.app-meta { color:var(--stone); font-size:.82rem; }
-.app-next { font-size:.88rem; color:var(--charcoal); margin-top:.35rem; }
-.app-next b { color:var(--forest-deep); }
+.app-ico.stone { background:var(--neutral-soft); color:var(--neutral-ink); }
+.app-ico.terracotta { background:var(--danger-soft); color:var(--danger); }
+.app-ico.gold { background:var(--warning-soft); color:var(--warning); }
+.app-ico.forest { background:var(--primary-soft); color:var(--primary-ink); }
+.app-name { font-weight:650; color:var(--heading); font-size:1.02rem; }
+.app-meta { color:var(--muted); font-size:.82rem; }
+.app-next { font-size:.88rem; color:var(--text-2); margin:.35rem 0 .3rem; }
+.app-next b { color:var(--heading); }
 .st-key-apps_new button { min-height:2.8rem; font-weight:600; }
 </style>"""
 
