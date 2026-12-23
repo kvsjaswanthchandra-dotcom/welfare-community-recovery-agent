@@ -222,9 +222,12 @@ h3 { font-size:1.08rem !important; margin-top:1rem; }
 .stApp [data-testid="stNumberInputStepDown"] *, .stApp [data-testid="stNumberInputStepUp"] * { color:var(--text) !important; fill:var(--text); }
 .stApp [data-rac][role="group"] svg, .stApp [data-testid="stTextInputRootElement"] svg,
 .stApp [data-baseweb="select"] svg { fill:var(--muted) !important; color:var(--muted) !important; }
-.stApp [data-testid="stTooltipIcon"] button, .stApp [data-testid="stTooltipIcon"] svg {
+/* The small "?" help icon only. A real button given help text is also wrapped in stTooltipIcon in
+   Streamlit 1.67, so st.button / form buttons (data-testid stBaseButton-*) are excluded here. */
+.stApp [data-testid="stTooltipIcon"] button:not([data-testid^="stBaseButton"]),
+.stApp [data-testid="stTooltipIcon"] button:not([data-testid^="stBaseButton"]) svg {
   color:var(--text-2) !important; opacity:.75; stroke:currentColor; background:transparent !important; }
-.stApp [data-testid="stTooltipIcon"] button:hover svg { color:var(--primary) !important; }
+.stApp [data-testid="stTooltipIcon"] button:not([data-testid^="stBaseButton"]):hover svg { color:var(--primary) !important; }
 /* The sidebar stays navy in both themes, so its fields stay dark too. */
 .stApp [data-testid="stSidebar"] [data-rac][role="group"], .stApp [data-testid="stSidebar"] [data-testid="stTextInputRootElement"] {
   background:rgba(148,163,184,.1) !important; border-color:rgba(148,163,184,.3) !important; }
