@@ -115,8 +115,9 @@ label, role_pages, page_key = ROLES[role]
 # Where a signed-in person was in the app. Cleared on sign-out so the next person to sign in
 # on this browser starts on the home page, not on the previous person's page, draft or case.
 CITIZEN_NAV_KEYS = ("citizen_page", "citizen_app", "citizen_draft", "citizen_new_id", "citizen_notice",
-                    "citizen_profile_saved", "citizen_scheme", "citizen_scheme_detail", "citizen_step")
-STAFF_NAV_KEYS = ("cw_case", "cw_tab")
+                    "citizen_profile_saved", "citizen_scheme", "citizen_scheme_detail", "citizen_step",
+                    "quick_access_chosen")
+STAFF_NAV_KEYS = ("cw_case", "cw_tab", "quick_access_chosen")
 
 
 def _forget_navigation(keys) -> None:
