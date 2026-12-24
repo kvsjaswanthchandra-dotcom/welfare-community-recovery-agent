@@ -8,7 +8,7 @@ import sqlite3
 
 import streamlit as st
 
-from src import auth, demo_login, rate_limit
+from src import auth, quick_access, rate_limit
 from src.auth_layout import auth_shell
 from src.ui_components import page_header
 
@@ -27,17 +27,21 @@ def render_entry(db: sqlite3.Connection, leave) -> None:
         sign_in_tab, sign_up_tab = st.tabs(["Sign in", "Sign up"], default=wanted if wanted in ("Sign in", "Sign up") else "Sign in")
 
         with sign_in_tab:
-            demo_login.render_picker(db, "CITIZEN", "si_login", "si_password")
+            quick_access.render_cards(db, "CITIZEN")  # demo mode only
         with sign_in_tab, st.form("citizen_sign_in", border=True):
+            quick_access.chosen_notice("CITIZEN", st.session_state.get("si_login", ""))
             login = st.text_input("Mobile number or email", key="si_login", autocomplete="username")
             password = st.text_input("Password", type="password", key="si_password",
                                      autocomplete="current-password")
             if st.form_submit_button("Sign in", type="primary", width="stretch", icon=":material/login:"):
                 try:
+                    password = quick_access.password_for_sign_in(db, "CITIZEN", login, password)
                     _start(auth.sign_in(db, login, password, client=rate_limit.current_client())["token"])
                     st.rerun()
                 except auth.AuthFailed as problem:
                     st.error(str(problem))
+        with sign_in_tab:
+            quick_access.render_clear("CITIZEN")
 
         with sign_up_tab, st.form("citizen_sign_up", border=True):
             st.caption("New here? We only ask for what we need. You will complete your profile "
