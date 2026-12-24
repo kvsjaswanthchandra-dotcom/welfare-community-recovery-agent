@@ -8,7 +8,9 @@ import pandas as pd
 import streamlit as st
 
 from src.display_names import clean_rows
-from src.theme import CSS
+from src.theme import THEMES, css
+
+THEME_KEY = "ui_theme"  # "light" or "dark"; also kept in the page address (?theme=dark) so a refresh keeps it
 
 PRIORITY_BADGE = {"P1": "● P1 Urgent", "P2": "● P2 High", "P3": "● P3 Normal", "P4": "● P4 Low"}
 
@@ -71,8 +73,47 @@ def nav_icon(page: str) -> str | None:
     return NAV_ICONS.get(page)
 
 
+def current_theme() -> str:
+    """The visitor's theme. Remembered in session state across reruns and pages, and in the
+    address bar so reloading the page keeps it. Light is the default."""
+    theme = st.session_state.get(THEME_KEY)
+    if theme not in THEMES:
+        try:
+            wanted = st.query_params.get("theme")
+        except Exception:  # no browser context (for example in some tests)
+            wanted = None
+        theme = wanted if wanted in THEMES else "light"
+        st.session_state[THEME_KEY] = theme
+    return theme
+
+
+def set_theme(theme: str) -> None:
+    if theme not in THEMES:
+        return
+    st.session_state[THEME_KEY] = theme
+    try:
+        st.query_params["theme"] = theme
+    except Exception:
+        pass
+
+
+def toggle_theme() -> None:
+    """Button action: switch between light and dark."""
+    set_theme("light" if current_theme() == "dark" else "dark")
+
+
+def theme_toggle(key: str, *, label: bool = True, stretch: bool = False) -> None:
+    """An accessible switch between light and dark mode. The label names the mode it switches to."""
+    dark = current_theme() == "dark"
+    text = "Light mode" if dark else "Dark mode"
+    st.button(text if label else " ", key=f"theme_toggle_{key}", on_click=toggle_theme,
+              icon=":material/light_mode:" if dark else ":material/dark_mode:",
+              width="stretch" if stretch else "content",
+              help=f"Switch to {text.lower()}. Your choice is kept while you use the app.")
+
+
 def inject_css() -> None:
-    st.markdown(CSS, unsafe_allow_html=True)
+    st.markdown(css(current_theme()), unsafe_allow_html=True)
 
 
 def page_header(title: str, caption: str | None = None) -> None:

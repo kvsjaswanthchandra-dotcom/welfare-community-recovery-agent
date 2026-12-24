@@ -9,9 +9,9 @@ import streamlit as st
 from src import dashboard_data as data
 from src.display_names import clean_rows
 from src.ui import priority_badge, show_table, status_badge
-
-NAVY = "#142B4A"
-FOREST = "#2563EB"
+from src import insights
+from src.ui_components import (bar_list_html, donut_html, empty_state, feed_html, kpi, panel,
+                              queue_row_html, workspace_header)
 
 
 def open_case(application_id: str) -> None:
@@ -276,45 +276,142 @@ def render_queue_search(db, user_id: int) -> None:
 # --- A. overview --------------------------------------------------------------------
 
 
+PRIORITY_TONE = {"P1": "terracotta", "P2": "gold", "P3": "forest", "P4": "info"}
+PRIORITY_NAME = {"P1": "P1 urgent", "P2": "P2 high", "P3": "P3 normal", "P4": "P4 low"}
+
+
+def _go(page: str, tab: str | None = None) -> None:
+    st.session_state["page"] = page
+    if tab:
+        st.session_state["cw_mycases_tab"] = tab
+
+
+def _queue_panel(db, user_id: int) -> None:
+    rows = data.list_queue(db, user_id)
+    with panel("cw_queue"):
+        st.markdown(f'<div class="panel-t"><span class="t"><span class="i">format_list_numbered</span>Priority queue</span>'
+                    f'<span class="s">{len(rows)} applications with open issues, most urgent first</span></div>',
+                    unsafe_allow_html=True)
+        if not rows:
+            return empty_state("No open issues on your cases.", "New issues appear here as the rules find them.")
+        for r in rows[:6]:
+            with st.container(key=f"qrow_{r['application_id']}"):
+                info, act = st.columns([5, 1.05], vertical_alignment="center")
+                extra = f"{r['issue_count']} open" if r["issue_count"] > 1 else None
+                info.markdown(queue_row_html(r["application_id"], r["issue"], r["priority"], r["stage"].replace("_", " ").title(),
+                                             r["issue_status"], r["last_updated"], extra), unsafe_allow_html=True)
+                act.button("Open", key=f"ov_open_{r['application_id']}", icon=":material/arrow_forward:",
+                           width="stretch", on_click=open_case, args=(r["application_id"],))
+        if len(rows) > 6:
+            st.button(f"See all {len(rows)} in My Cases", key="ov_all_cases", type="tertiary",
+                      icon=":material/arrow_forward:", on_click=_go, args=("My Cases",))
+
+
+def _actions_panel(db, user_id: int) -> None:
+    pending = [a for a in data.list_actions(db, user_id, progress="Not completed")]
+    with panel("cw_actions"):
+        st.markdown(f'<div class="panel-t"><span class="t"><span class="i">task_alt</span>Recovery follow-ups</span>'
+                    f'<span class="s">{len(pending)} not completed</span></div>', unsafe_allow_html=True)
+        if not pending:
+            return empty_state("No recovery steps are waiting.", "Suggested steps appear when an issue is found.")
+        tone = {"PENDING": "gold", "APPROVED": "forest", "REJECTED": "terracotta"}
+        st.markdown(feed_html([{
+            "icon": "pending_actions" if a["approval_status"] == "PENDING" else "check_circle",
+            "tone": tone.get(a["approval_status"], "stone"),
+            "title": f"{a['application_id']} \u00b7 {a['description']}",
+            "meta": f"{a['priority']} \u00b7 {a['action_type'].replace('_', ' ').title()} \u00b7 "
+                    f"approval {a['approval_status'].lower()}"} for a in pending[:5]]), unsafe_allow_html=True)
+        st.button("Open recovery actions", key="ov_actions", type="tertiary", icon=":material/arrow_forward:",
+                  on_click=_go, args=("My Cases", "Recovery actions"))
+
+
+def _spark_html(weekly: list[dict]) -> str:
+    """Stage movements per week as small columns, drawn from the recorded stage events."""
+    top = max((w["movements"] for w in weekly), default=0) or 1
+    bars = "".join(f'<div class="sp-col" title="{w["week"]}: {w["movements"]}"><span style="height:{max(4, 100 * w["movements"] / top):.0f}%"></span>'
+                   f'<em>{w["week"][:2]}</em></div>' for w in weekly)
+    return (f'<div class="sp-head">{sum(w["movements"] for w in weekly):,} stage moves in the last {len(weekly)} weeks</div>'
+            f'<div class="spark">{bars}</div>')
+
+
 def render_overview(db, user_id: int) -> None:
-    st.title("Overview")
-    st.caption("Live figures from the SQLite database for your assigned cases. Open means open or "
-               "awaiting verification.")
+    name = db.execute("SELECT display_name FROM users WHERE user_id = ?", (user_id,)).fetchone()
     overview = data.get_overview(db, user_id)
+    actions = workspace_header(
+        "cw_overview", "Case worker workspace", "Overview",
+        f"Welcome back{', ' + name[0] if name else ''}. Live figures for the applications assigned to you; "
+        "open means open or awaiting verification.",
+        chips=[("calendar_today", f"Today {data.demo_date()}"), ("lock", "Your assigned cases only")])
+    with actions:
+        st.button("My cases", key="ov_go_cases", type="primary", icon=":material/assignment_ind:", width="stretch",
+                  on_click=_go, args=("My Cases",))
+        st.button("Document reviews", key="ov_go_docs", icon=":material/plagiarism:", width="stretch",
+                  on_click=_go, args=("Document Reviews",))
 
     if overview["total_applications"] == 0:
         st.info("No applications are assigned to you yet. Take a case from **My Cases**.")
         return
 
-    columns = st.columns(4)
-    cards = [
-        ("Total applications", overview["total_applications"]),
-        ("Open issues", overview["open_issues"]),
-        ("Resolved issues", overview["resolved_issues"]),
-        ("Overdue applications", overview["overdue_applications"]),
-    ]
-    for column, (label, value) in zip(columns, cards):
-        column.metric(label, f"{value:,}", border=True)
+    by_priority = overview["by_priority"]
+    handled = overview["open_issues"] + overview["resolved_issues"]
+    one, two, three, four = st.columns(4)
+    kpi(one, "Total applications", overview["total_applications"], icon="folder_open",
+        note=f"{len(data.list_queue(db, user_id))} with open issues")
+    kpi(two, "Open issues", overview["open_issues"], icon="report", tone="gold",
+        note=f"{by_priority.get('P1', 0)} urgent (P1)")
+    kpi(three, "Resolved issues", overview["resolved_issues"], icon="task_alt", tone="info",
+        note=f"{(100 * overview['resolved_issues'] / handled if handled else 0):.0f}% of all issues")
+    kpi(four, "Overdue applications", overview["overdue_applications"], icon="schedule", tone="terracotta",
+        note="past a stage time limit")
 
-    left, right = st.columns(2)
+    left, right = st.columns([1.7, 1], gap="medium")
     with left:
-        st.subheader("Applications by use case")
-        show_table([
-            {"Use case": e["use_case"], "Applications": e["applications"],
-             "Open issues": e["open_issues"], "Resolved issues": e["resolved_issues"]}
-            for e in overview["by_use_case"]
-        ])
+        _queue_panel(db, user_id)
     with right:
-        st.subheader("Open issues by priority")
-        priorities = pd.DataFrame({
-            "Priority": list(overview["by_priority"]),
-            "Open issues": list(overview["by_priority"].values()),
-        })
-        st.bar_chart(priorities, x="Priority", y="Open issues", color=FOREST, height=240)
+        with panel("cw_priority"):
+            st.markdown('<div class="panel-t"><span class="t"><span class="i">donut_large</span>Open issues by priority</span>'
+                        '<span class="s">P1 is the most urgent</span></div>', unsafe_allow_html=True)
+            st.markdown(donut_html([(PRIORITY_NAME[p], by_priority.get(p, 0), PRIORITY_TONE[p]) for p in data.PRIORITIES],
+                                   f"{overview['open_issues']:,}", "open issues"), unsafe_allow_html=True)
+        with panel("cw_pipeline"):
+            st.markdown('<div class="panel-t"><span class="t"><span class="i">timeline</span>Where your cases are</span>'
+                        '<span class="s">current stage</span></div>', unsafe_allow_html=True)
+            st.markdown(bar_list_html([(r["stage"], r["applications"], "accent")
+                                       for r in insights.stage_pipeline(db, user_id)]), unsafe_allow_html=True)
 
-    st.subheader("Open issues by type")
-    show_table([
-        {"Priority": priority_badge(r["priority"]), "Issue": f"{r['code']} – {r['issue']}",
-         "Open issues": r["open_issues"]}
-        for r in overview["by_code"]
-    ])
+    left, right = st.columns([1.7, 1], gap="medium")
+    with left:
+        _actions_panel(db, user_id)
+    with right, panel("cw_activity"):
+        st.markdown('<div class="panel-t"><span class="t"><span class="i">history</span>Recent activity</span></div>',
+                    unsafe_allow_html=True)
+        weekly = insights.stage_activity(db, user_id)
+        st.markdown(_spark_html(weekly), unsafe_allow_html=True)
+        recent = insights.recent_activity(db, user_id, 4)
+        if not recent:
+            empty_state("No stage changes are recorded yet.")
+        else:
+            st.markdown(feed_html([{"icon": "swap_horiz", "tone": "accent", "title": f"{a['application_id']} moved to {a['stage']}",
+                                    "meta": a["when"]} for a in recent]), unsafe_allow_html=True)
+
+    with panel("cw_usecase"):
+        st.markdown('<div class="panel-t"><span class="t"><span class="i">category</span>Applications by use case</span>'
+                    '<span class="s">applications and issues per demonstration use case</span></div>',
+                    unsafe_allow_html=True)
+        chart, table = st.columns([1, 1.25], gap="large")
+        with chart:
+            st.markdown(bar_list_html([(e_["use_case"], e_["applications"], "forest") for e_ in overview["by_use_case"]]),
+                        unsafe_allow_html=True)
+        with table:
+            show_table([
+                {"Use case": e_["use_case"], "Applications": e_["applications"],
+                 "Open issues": e_["open_issues"], "Resolved issues": e_["resolved_issues"]}
+                for e_ in overview["by_use_case"]
+            ])
+
+    with st.expander("Open issues by type"):
+        show_table([
+            {"Priority": priority_badge(r["priority"]), "Issue": f"{r['code']} \u2013 {r['issue']}",
+             "Open issues": r["open_issues"]}
+            for r in overview["by_code"]
+        ])

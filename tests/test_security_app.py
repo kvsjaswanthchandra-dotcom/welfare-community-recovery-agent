@@ -27,7 +27,7 @@ def shown(at) -> str:
 def test_demo_mode_offers_test_accounts(seeded_file):
     at = entry("CASE_WORKER")
     assert not at.exception
-    assert any(s.key == "demo_pick_CASE_WORKER" for s in at.selectbox)
+    assert any(b.key == "qa_use_CASE_WORKER" for b in at.button)  # Quick Access sample-account cards
 
 
 def test_production_sign_in_has_no_test_accounts_or_prefilled_password(seeded_file, monkeypatch):
@@ -36,6 +36,7 @@ def test_production_sign_in_has_no_test_accounts_or_prefilled_password(seeded_fi
         at = entry(role)
         assert not at.exception
         assert not [s for s in at.selectbox if (s.key or "").startswith("demo_pick")]
+        assert not [b for b in at.button if (b.key or "").startswith("qa_use_")]
         assert at.text_input(key=f"staff_password_{role}").value == ""
         assert "python -m src.accounts" in shown(at)  # only demo logins exist in this database
         at.text_input(key=f"staff_login_{role}").input("supervisor1@welfare.demo" if role == "SUPERVISOR"

@@ -7,7 +7,7 @@ This page describes how the app protects accounts, applications and documents, w
 
 | Setting | `WELFARE_APP_MODE` (environment variable, or `.streamlit/secrets.toml`; the environment wins) |
 |---|---|
-| `demo` | Local development and reviews. Demo logins with the published passwords are created when the database is built or seeded, the sign-in pages show the "Test account (development only)" picker, and the "fill with sample data" helpers are on. |
+| `demo` | Local development and reviews. Demo logins with the published passwords are created when the database is built or seeded, the sign-in pages show the Quick Access sample-account cards (they fill the login only; the password is looked up on the server at sign-in and never sent to the browser), and the "fill with sample data" helpers are on. |
 | anything else, or missing | **Production (the default).** No demo login is created, the picker is hidden, sample helpers are off, and any login flagged `is_demo` is refused at sign-in and its existing sessions stop working. |
 
 The default is production on purpose: a server that nobody configured must never offer the published

@@ -51,7 +51,7 @@ See [docs/SYNTHETIC_DATASET.md](docs/SYNTHETIC_DATASET.md).
 
 ## Run the app
 
-The app starts in **production mode** unless told otherwise: no demo accounts, no test-account picker.
+The app starts in **production mode** unless told otherwise: no demo accounts, no Quick Access sample-account cards.
 For local development and reviews, switch on demo mode first (in the same PowerShell window):
 
 ```powershell
