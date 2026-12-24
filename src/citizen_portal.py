@@ -18,8 +18,10 @@ from src import demo_documents, display_names, doc_verification_ui, document_ver
 from src.dashboard_data import demo_date
 from src.schemes import UnknownScheme, load_scheme_config
 from src.ui import theme_toggle
-from src.ui_components import (ai_not_run_panel, ai_panel, badge, e, empty_state, page_header,
-                               rule_panel, section_head, stat_cards, timeline_html)
+from src.schemes import get_scheme_rules
+from src.ui_components import (ai_not_run_panel, ai_panel, badge, bar_list_html, e, empty_state, feed_html,
+                               journey_html, page_header, panel, rule_panel, section_head, stat_cards, timeline_html,
+                               workspace_header)
 
 PAGE_KEY = "citizen_page"
 NAV_ITEMS = ["Home", "Explore Schemes", "My Profile", "Check Eligibility", "My Applications",
@@ -111,6 +113,17 @@ button:disabled, button[disabled] { opacity:.4 !important; cursor:not-allowed !i
 .stApp [class*="st-key-ask_suggest_"] button { border-radius:999px !important; font-size:.82rem; min-height:2.3rem;
   background:var(--surface-2) !important; }
 .stApp [class*="st-key-ask_suggest_"] button:hover { border-color:var(--primary) !important; }
+.ring { width:3.4rem; height:3.4rem; border-radius:50%; display:flex; align-items:center; justify-content:center;
+  background:conic-gradient(var(--primary) calc(var(--p) * 1%), var(--surface-3) 0); }
+.ring span { width:2.6rem; height:2.6rem; border-radius:50%; background:var(--surface); display:flex; align-items:center;
+  justify-content:center; font-size:.78rem; font-weight:700; color:var(--heading); }
+.stApp [class*="st-key-homeapp_card_"] { box-shadow:none !important; transform:none !important; padding:.55rem 0 .7rem;
+  border-bottom:1px solid var(--border); background:transparent !important; }
+.stApp [class*="st-key-homeapp_card_"]:last-of-type { border-bottom:0; }
+.stApp [class*="st-key-todo_"] .stButton { margin-top:-.55rem; margin-left:2.4rem; }
+.stApp [class*="st-key-home_ask_"] button { justify-content:flex-start; background:var(--ai-soft) !important;
+  border-color:color-mix(in srgb, var(--ai) 25%, transparent) !important; }
+.stApp [class*="st-key-home_ask_"] button * { color:var(--ai) !important; }
 .update-row { display:flex; gap:.7rem; padding:.55rem 0; border-bottom:1px solid var(--border); }
 .update-row:last-child { border-bottom:0; }
 .update-row .dot { flex:none; width:.55rem; height:.55rem; border-radius:50%; background:var(--primary); margin-top:.45rem;
@@ -294,32 +307,106 @@ def _home_app_row(row: dict) -> None:
                           on_click=go, args=("Track Application",), kwargs={"app": row["id"]})
 
 
+def _journey(app: dict) -> str:
+    """The scheme's stages with the application's current one marked (rules from the scheme config)."""
+    stages = [st_ for st_ in get_scheme_rules(app["scheme_id"])["stages"] if st_ != "REJECTED"]
+    names = [svc.stage_label(x) for x in stages]
+    now = names.index(app["current_stage"]) if app["current_stage"] in names else 0
+    return journey_html(names, now, done=app["application_status"] == "CLOSED")
+
+
+def _home_progress(rows: list[dict], mine: list[dict]) -> None:
+    """Application progress: each open application with its stage tracker, documents and next step."""
+    by_id = {a["application_id"]: a for a in mine}
+    order = ["CORRECTION_REQUIRED", "DRAFT", "PENDING_REVIEW", "IN_PROGRESS", "CLOSED", "WITHDRAWN"]
+    with panel("home_progress"):
+        st.markdown(f'<div class="panel-t"><span class="t"><span class="i">route</span>Application progress</span>'
+                    f'<span class="s">{len(rows)} in total</span></div>', unsafe_allow_html=True)
+        if not rows:
+            empty_state("You have no applications yet.", "Start an application, or explore the schemes below first.")
+        for row in sorted(rows, key=lambda r: order.index(r["state"]))[:3]:
+            text, tone, icon = DASH_STATE[row["state"]]
+            with st.container(key=f"homeapp_card_{row['id']}"):
+                info, action = st.columns([3.4, 1], vertical_alignment="center")
+                track = (_journey(by_id[row["id"]]) if row["id"] in by_id else _progress(row["percent"]))
+                info.markdown(f'<div class="home-app"><span class="app-ico {tone}">{icon}</span><div class="app-main">'
+                              f'<div class="app-name">{e(row["scheme_name"])} {badge(text, tone)}</div>'
+                              f'<div class="app-meta">{e(row["id"])} \u00b7 {e(row["next_action"])}</div></div></div>'
+                              f'{track}{_doc_pill(row)}', unsafe_allow_html=True)
+                with action:
+                    if row["kind"] == "draft":
+                        st.button("Continue", key=f"homeapp_{row['id']}", width="stretch", icon=":material/play_arrow:",
+                                  on_click=_resume, args=(row["id"],))
+                    else:
+                        urgent = row["state"] == "CORRECTION_REQUIRED"
+                        st.button("Fix now" if urgent else "Track", key=f"homeapp_{row['id']}", width="stretch",
+                                  type="primary" if urgent else "secondary",
+                                  icon=":material/build:" if urgent else ":material/timeline:",
+                                  on_click=go, args=("Track Application",), kwargs={"app": row["id"]})
+        if rows:
+            st.button("View all applications", key="homeapp_all", type="tertiary", icon=":material/arrow_forward:",
+                      on_click=go, args=("My Applications",))
+
+
+def _home_documents(rows: list[dict]) -> None:
+    """Document verification status across applications, from the stored checks (no AI)."""
+    fix = sum(r.get("blocked_documents", 0) for r in rows if r["kind"] == "draft") + \
+        sum(1 for r in rows if r["state"] == "CORRECTION_REQUIRED")
+    waiting = sum(r.get("pending_reviews", 0) for r in rows if r["kind"] == "application")
+    checked = sum(1 for r in rows if r["kind"] == "application" and r["state"] in ("IN_PROGRESS", "CLOSED"))
+    with panel("home_docs"):
+        st.markdown('<div class="panel-t"><span class="t"><span class="i">verified_user</span>Document checks</span>'
+                    '<span class="s">rule checks, no AI</span></div>', unsafe_allow_html=True)
+        if not rows:
+            return empty_state("No documents yet.", "Each upload is checked as soon as it arrives.")
+        st.markdown(bar_list_html([("Applications with documents checked", checked, "forest"),
+                                   ("Documents a person is checking", waiting, "gold"),
+                                   ("Corrections or replacements needed", fix, "terracotta")]),
+                    unsafe_allow_html=True)
+
+
+def _home_assistant() -> None:
+    """Entry to the scheme assistant (the grounded scheme Q&A on each scheme's page)."""
+    with panel("home_assistant"):
+        st.markdown(f'<div class="chat-head"><span class="chat-ico" aria-hidden="true">forum</span><div>'
+                    f'<div class="chat-title">Ask the scheme assistant</div>'
+                    f'<div class="chat-sub">Plain-language answers from each scheme\'s published rules and '
+                    f'documents. It explains; people decide.</div><div style="margin-top:.4rem">{badge("AI assistant", "ai")}'
+                    f'</div></div></div>',
+                    unsafe_allow_html=True)
+        for s in _schemes().values():
+            st.button(f"Ask about {s['name']}", key=f"home_ask_{s['scheme_id']}", width="stretch",
+                      icon=":material/chat_bubble:", on_click=go, args=("Explore Schemes",),
+                      kwargs={"scheme_detail": s["scheme_id"]})
+
+
 def render_home(db, user_id: int) -> None:
     st.markdown(DASH_CSS, unsafe_allow_html=True)
     profile = ps.get_profile(db, user_id)
     first = (profile["full_name"] or "there").split()[0]
-    with st.container(key="banner_home"):
-        text, actions = st.columns([3, 1.5], vertical_alignment="center")
-        with text:
-            page_header(f"Welcome, {first}", "Your applications, documents, messages and next steps in one place.",
-                        eyebrow="Citizen dashboard")
-        with actions:
-            st.button("Start application", key="home_start", type="primary", icon=":material/add:",
-                      width="stretch", on_click=go, args=("New Application",), kwargs={"draft": None})
-            st.button("Check eligibility", key="home_check", icon=":material/fact_check:",
-                      width="stretch", on_click=go, args=("Check Eligibility",))
     done = ps.completion(profile)
+    mine, drafts = apps.list_my_applications(db, user_id), apps.list_drafts(db, user_id)
+    actions = workspace_header(
+        "home", "Citizen dashboard", f"Welcome, {first}",
+        "Your applications, documents, messages and next steps in one place.",
+        chips=[("person", f"Profile {done['percent']}% complete"), ("calendar_today", f"Today {demo_date()}")])
+    with actions:
+        st.button("Start application", key="home_start", type="primary", icon=":material/add:",
+                  width="stretch", on_click=go, args=("New Application",), kwargs={"draft": None})
+        st.button("Check eligibility", key="home_check", icon=":material/fact_check:",
+                  width="stretch", on_click=go, args=("Check Eligibility",))
     if st.session_state.pop("citizen_profile_saved", False):
         st.success("Profile saved. You can now check eligibility and apply.")
     if not profile["complete"]:
         with st.container(border=True, key="tile_home_profile"):
-            st.markdown(f"**Your profile is {done['percent']}% complete**")
-            st.markdown(_progress(done["percent"]), unsafe_allow_html=True)
-            st.caption("Still needed: " + ", ".join(done["missing"][:6]) + (" and more" if len(done["missing"]) > 6 else "") + ".")
-            st.button("Complete My Profile", key="home_profile", type="primary",
-                      icon=":material/person:", on_click=go, args=("My Profile",))
+            ring, words, act = st.columns([.55, 4, 1.3], vertical_alignment="center")
+            ring.markdown(f'<div class="ring" style="--p:{done["percent"]}"><span>{done["percent"]}%</span></div>',
+                          unsafe_allow_html=True)
+            words.markdown(f"**Your profile is {done['percent']}% complete**")
+            words.caption("Still needed: " + ", ".join(done["missing"][:6]) + (" and more" if len(done["missing"]) > 6 else "") + ".")
+            act.button("Complete My Profile", key="home_profile", type="primary", width="stretch",
+                       icon=":material/person:", on_click=go, args=("My Profile",))
 
-    mine, drafts = apps.list_my_applications(db, user_id), apps.list_drafts(db, user_id)
     open_apps = [a for a in mine if a["application_status"] in apps.OPEN_STATUSES]
     rows = apps.application_overview(db, user_id)
     action_needed = sum(r["state"] == "CORRECTION_REQUIRED" for r in rows)
@@ -327,41 +414,40 @@ def render_home(db, user_id: int) -> None:
                 ("Action needed", action_needed, "priority_high", "terracotta" if action_needed else "stone"),
                 ("All applications", len(mine))])
 
-    left, right = st.columns([3, 2], gap="large")
+    left, right = st.columns([1.75, 1], gap="medium")
     with left:
-        section_head("My applications", "folder_open", f"{len(rows)} in total" if rows else None)
-        if not rows:
-            empty_state("You have no applications yet.", "Start an application, or explore the schemes below first.")
-        order = ["CORRECTION_REQUIRED", "DRAFT", "PENDING_REVIEW", "IN_PROGRESS", "CLOSED", "WITHDRAWN"]
-        for row in sorted(rows, key=lambda r: order.index(r["state"]))[:4]:
-            _home_app_row(row)
-        if rows:
-            st.button("View all applications", key="homeapp_all", type="tertiary", icon=":material/arrow_forward:",
-                      on_click=go, args=("My Applications",))
+        _home_progress(rows, mine)
+        _home_documents(rows)
     with right:
-        section_head("What needs your attention", "notifications_active")
-        todo = apps.pending_actions(db, user_id)
-        if not todo:
-            empty_state("Nothing is waiting for you.", "New requests will appear here.")
-        for i, item in enumerate(todo):
-            with st.container(border=True, key=f"tile_home_todo_{i}"):
-                st.markdown(f"**{e(item['title'])}**")
-                st.caption(item["detail"])
-                if item["kind"] == "draft":
-                    st.button("Continue draft", key=f"home_draft_{i}", on_click=_resume,
-                              args=(item["draft_id"],))
-                else:
-                    st.button("Open tracking", key=f"home_fix_{i}", on_click=go,
-                              args=("Track Application",), kwargs={"app": item["application_id"]})
-        section_head("Recent updates", "history")
-        updates = svc.get_dashboard(db, user_id)["latest_updates"][:4] if mine else []
-        if not updates:
-            empty_state("No updates yet.", "Stage changes and approved messages show up here.")
-        else:
-            st.markdown("".join(f'<div class="update-row"><span class="dot"></span><div>'
-                                f'<div class="what"><strong>{e(u["application_id"])}</strong> · {e(u["event"])}</div>'
-                                f'<div class="when">{e(u["when"])}</div></div></div>' for u in updates),
+        with panel("home_todo"):
+            todo = apps.pending_actions(db, user_id)
+            st.markdown(f'<div class="panel-t"><span class="t"><span class="i">notifications_active</span>'
+                        f'What needs your attention</span><span class="s">{len(todo)} waiting</span></div>',
                         unsafe_allow_html=True)
+            if not todo:
+                empty_state("Nothing is waiting for you.", "New requests will appear here.")
+            for i, item in enumerate(todo):
+                with st.container(key=f"todo_{i}"):
+                    st.markdown(feed_html([{"icon": "edit_note" if item["kind"] == "draft" else "error",
+                                            "tone": "gold" if item["kind"] == "draft" else "terracotta",
+                                            "title": item["title"], "meta": item["detail"]}]), unsafe_allow_html=True)
+                    if item["kind"] == "draft":
+                        st.button("Continue draft", key=f"home_draft_{i}", type="tertiary",
+                                  icon=":material/arrow_forward:", on_click=_resume, args=(item["draft_id"],))
+                    else:
+                        st.button("Open tracking", key=f"home_fix_{i}", type="tertiary", icon=":material/arrow_forward:",
+                                  on_click=go, args=("Track Application",), kwargs={"app": item["application_id"]})
+        with panel("home_updates"):
+            st.markdown('<div class="panel-t"><span class="t"><span class="i">history</span>Recent updates</span></div>',
+                        unsafe_allow_html=True)
+            updates = svc.get_dashboard(db, user_id)["latest_updates"][:4] if mine else []
+            if not updates:
+                empty_state("No updates yet.", "Stage changes and approved messages show up here.")
+            else:
+                st.markdown(feed_html([{"icon": "notifications", "tone": "accent",
+                                        "title": f"{u['application_id']} \u00b7 {u['event']}", "meta": u["when"]}
+                                       for u in updates]), unsafe_allow_html=True)
+        _home_assistant()
 
     section_head("Explore schemes", "travel_explore")
     _scheme_summary_cards()
@@ -390,7 +476,7 @@ def _ai_status_panel(db, user_id: int) -> None:
 # --- Explore Schemes ----------------------------------------------------------------
 
 
-def _scheme_detail(scheme_id: str) -> None:
+def _scheme_detail(db, user_id: int, scheme_id: str) -> None:
     try:
         d = svc.get_scheme_details(scheme_id)
     except UnknownScheme:
@@ -422,12 +508,13 @@ def _scheme_detail(scheme_id: str) -> None:
                on_click=go, args=("Check Eligibility",), kwargs={"scheme": scheme_id})
     two.button("Start application", key="detail_apply", width="stretch",
                on_click=go, args=("New Application",), kwargs={"apply_scheme": scheme_id, "draft": None})
+    _scheme_chat(db, user_id, scheme_id)
 
 
 def render_schemes(db, user_id: int) -> None:
     detail = st.session_state.get("citizen_scheme_detail")
     if detail:
-        return _scheme_detail(detail)
+        return _scheme_detail(db, user_id, detail)
     page_header("Explore Schemes", "Read about each scheme, then check whether you appear to meet "
                 "the basic criteria.", eyebrow="Schemes")
     columns = st.columns(3, gap="medium")

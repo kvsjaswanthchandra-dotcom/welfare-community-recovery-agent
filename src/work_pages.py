@@ -81,7 +81,9 @@ def render_my_cases(db, user_id: int) -> None:
     q = cases.queue(db, user_id)
     stat_cards([("Assigned to me", len(q["mine"])), ("Unassigned and open", len(q["unassigned"])),
                 ("Waiting for supervisor", sum(1 for r in q["mine"] if r["waiting_for_supervisor"]))])
-    queue_tab, search_tab, actions_tab = st.tabs(["My queue", "Search and filter", "Recovery actions"])
+    names = ["My queue", "Search and filter", "Recovery actions"]
+    wanted = st.session_state.pop("cw_mycases_tab", names[0])  # set by the Overview's links
+    queue_tab, search_tab, actions_tab = st.tabs(names, default=wanted if wanted in names else names[0])
     from src import dashboard_pages
     with actions_tab:
         dashboard_pages.render_actions(db, user_id)

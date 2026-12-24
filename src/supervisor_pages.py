@@ -17,7 +17,9 @@ from src import dashboard_data as data
 from src import dashboard_pages, decision_service as decisions, staff_pages as sp, staff_service as svc
 from src import work_pages as wp
 from src.ui import priority_badge, show_table, status_badge
-from src.ui_components import banner, empty_state, page_header, without_page_header
+from src import insights
+from src.ui_components import (bar_chart, bar_list_html, chart_tone, donut_html, e, empty_state, feed_html, kpi,
+                              page_header, panel, queue_row_html, without_page_header, workspace_header)
 
 ASSIGNABLE = ("SUBMITTED", "ACTIVE")  # the statuses Assign Cases offers
 
@@ -31,14 +33,162 @@ def _tabs(names: list[str], state_key: str):
 # --- Overview ----------------------------------------------------------------------------
 
 
+PRIORITY_TONE = {"P1": "terracotta", "P2": "gold", "P3": "forest", "P4": "info"}
+PRIORITY_NAME = {"P1": "P1 urgent", "P2": "P2 high", "P3": "P3 normal", "P4": "P4 low"}
+
+
+def _go_page(page: str, tab_key: str | None = None, tab: str | None = None) -> None:
+    st.session_state["page_supervisor"] = page
+    if tab_key:
+        st.session_state[tab_key] = tab
+
+
+def _title(icon: str, title: str, note: str = "") -> None:
+    side = f'<span class="s">{e(note)}</span>' if note else ""
+    st.markdown(f'<div class="panel-t"><span class="t"><span class="i">{e(icon)}</span>{e(title)}</span>{side}</div>',
+                unsafe_allow_html=True)
+
+
+def _attention(db, user_id: int, tracker: dict) -> None:
+    pending = decisions.pending_reviews(db, user_id)
+    with panel("sup_attention"):
+        _title("notification_important", "Needs your decision", f"{len(pending)} proposals waiting")
+        if not pending:
+            empty_state("No proposal is waiting for a decision.", "Case workers send proposals from the Case Workspace.")
+        for r in pending[:5]:
+            with st.container(key=f"qrow_rev_{r['rec_id']}"):
+                info, act = st.columns([5, 1.1], vertical_alignment="center")
+                info.markdown(queue_row_html(r["application_id"], f"{r['kind_label']}: {r['summary']}", r["top_priority"],
+                                             r["stage"], None, r["submitted"], f"by {r['author']}"),
+                              unsafe_allow_html=True)
+                act.button("Decide", key=f"ov_decide_{r['rec_id']}", type="primary", width="stretch",
+                           icon=":material/gavel:", on_click=_go_review, args=(r["rec_id"],))
+        gaps = tracker["needs_escalation"]
+        if gaps:
+            st.markdown(f'<div class="panel-t" style="margin-top:.9rem"><span class="t" style="font-size:.9rem">'
+                        f'Open P1 issues without an escalation</span><span class="s">{len(gaps)}</span></div>',
+                        unsafe_allow_html=True)
+            st.markdown(feed_html([{"icon": "priority_high", "tone": "terracotta",
+                                    "title": f"{g['application_id']} \u00b7 {g['issue']}",
+                                    "meta": f"Case worker {g['case_worker']} \u00b7 detected {g['detected']}"}
+                                   for g in gaps[:3]]), unsafe_allow_html=True)
+
+
+def _decisions_panel(db, user_id: int) -> None:
+    trend = insights.decision_trend(db, user_id)
+    with panel("sup_decisions"):
+        _title("gavel", "Approvals and rejections", "recorded decisions")
+        t = trend["totals"]
+        if trend["decided"]:
+            st.markdown(donut_html([("Approved", t["Approved"], "forest"), ("Rejected", t["Rejected"], "terracotta"),
+                                    ("Returned", t["Returned"], "gold")], f"{trend['decided']:,}", "decisions"),
+                        unsafe_allow_html=True)
+            bar_chart([{"Week": w["week"], "Outcome": k, "Decisions": w[k]} for w in trend["weeks"]
+                       for k in ("Approved", "Rejected", "Returned")], "Week", "Decisions", height=150,
+                      color_by="Outcome", colors={"Approved": chart_tone("P3"), "Rejected": chart_tone("P1"),
+                                                  "Returned": chart_tone("P2")}, stack=True)
+        else:
+            empty_state("No supervisor decision is recorded yet.",
+                        "Approvals, rejections and returns appear here once you decide a proposal.")
+        a = trend["actions"]
+        st.markdown('<div class="sp-head" style="margin-top:.8rem">Recovery steps proposed by the rules</div>' +
+                    bar_list_html([("Approved by a person", a.get("APPROVED", 0), "forest"),
+                                   ("Waiting for approval", a.get("PENDING", 0), "gold"),
+                                   ("Rejected", a.get("REJECTED", 0), "terracotta")]), unsafe_allow_html=True)
+
+
+def _summary(db, user_id: int) -> None:
+    o = svc.supervisor_overview(db, user_id)
+    if o["total_applications"] == 0:
+        return empty_state(sp.NO_DATA)
+    tracker = svc.escalation_tracker(db, user_id)
+    pending = len(decisions.pending_reviews(db, user_id))
+    one, two, three, four = st.columns(4)
+    kpi(one, "Total applications", o["total_applications"], icon="folder_open",
+        note=f"{pending} proposals waiting" if pending else "no proposal waiting")
+    kpi(two, "Open issues", o["open_issues"], icon="report", tone="gold",
+        note=f"{o['by_priority'].get('P1', 0)} urgent (P1)")
+    kpi(three, "Overdue applications", o["overdue_applications"], icon="schedule", tone="terracotta",
+        note=f"{tracker['counts']['waiting']} escalations waiting")
+    kpi(four, "Actions pending approval", o["actions_pending_approval"], icon="pending_actions", tone="info",
+        note="recovery steps to approve")
+
+    left, right = st.columns([1.6, 1], gap="medium")
+    with left:
+        _attention(db, user_id, tracker)
+    with right:
+        _decisions_panel(db, user_id)
+
+    left, mid, right = st.columns([1, 1, 1], gap="medium")
+    with left, panel("sup_workload"):
+        w = svc.workload(db, user_id)
+        _title("groups", "Workload", f"{w['unassigned_actions']} steps unassigned")
+        if not w["workers"]:
+            empty_state("No case workers are recorded.")
+        else:
+            st.markdown(bar_list_html([(r["case_worker"], r["assigned"] - r["completed"], "accent")
+                                       for r in w["workers"]], " open"), unsafe_allow_html=True)
+        st.button("Workload detail", key="ov_workload", type="tertiary", icon=":material/arrow_forward:",
+                  on_click=_go_page, args=("Overview", "sup_overview_tab", "Workload"))
+    with mid, panel("sup_delayed"):
+        overdue = svc.overdue_cases(db, user_id)
+        _title("hourglass_bottom", "Delayed", f"{len(overdue)} overdue")
+        if not overdue:
+            empty_state("No application is overdue.")
+        else:
+            st.markdown(feed_html([{"icon": "schedule", "tone": "terracotta" if not r["reason_recorded"] else "gold",
+                                    "title": f"{r['application_id']} \u00b7 {r['stage'].replace('_', ' ').title()}",
+                                    "meta": ("No delay reason recorded" if not r["reason_recorded"] else "Reason recorded")
+                                            + f" \u00b7 since {r['detected']}"} for r in overdue[:5]]),
+                        unsafe_allow_html=True)
+        st.button("Overdue and escalated", key="ov_overdue", type="tertiary", icon=":material/arrow_forward:",
+                  on_click=_go_page, args=("Applications", "sup_apps_tab", "Overdue and escalated"))
+    with right, panel("sup_audit"):
+        log = svc.audit_events(db, user_id)["rows"]
+        _title("shield", "Audit trail", f"{len(log):,} events")
+        if not log:
+            empty_state("No audit events are recorded yet.")
+        else:
+            st.markdown(feed_html([{"icon": "receipt_long", "tone": "ai" if "AI" in r["event"] else "stone",
+                                    "title": r["event"].replace("_", " ").capitalize(),
+                                    "meta": " \u00b7 ".join(x for x in (r["user"], r["application_id"], r["when"][:16])
+                                                     if x and x != "\u2014")}
+                                   for r in log[:5]]), unsafe_allow_html=True)
+        st.button("Open audit log", key="ov_audit", type="tertiary", icon=":material/arrow_forward:",
+                  on_click=_go_page, args=("Audit Logs",))
+
+    left, right = st.columns([1.25, 1], gap="medium")
+    with left, panel("sup_usecase"):
+        _title("category", "Applications by use case", "open issues per use case")
+        st.markdown(bar_list_html([(r["use_case"], r["open_issues"], "forest") for r in o["by_use_case"]]),
+                    unsafe_allow_html=True)
+        with st.expander("Table view"):
+            show_table([{"Use case": r["use_case"], "Applications": r["applications"],
+                         "Open issues": r["open_issues"], "Resolved": r["resolved_issues"]} for r in o["by_use_case"]])
+    with right, panel("sup_priority"):
+        _title("donut_large", "Open issues by priority", "P1 is the most urgent")
+        st.markdown(donut_html([(PRIORITY_NAME[p], o["by_priority"].get(p, 0), PRIORITY_TONE[p]) for p in data.PRIORITIES],
+                               f"{o['open_issues']:,}", "open issues"), unsafe_allow_html=True)
+        st.markdown(bar_list_html([(r["stage"], r["applications"], "accent") for r in insights.stage_pipeline(db, user_id)]),
+                    unsafe_allow_html=True)
+
+
 def render_overview(db, user_id: int) -> None:
-    with banner("sup_overview"):
-        page_header("Overview", "Pending reviews, decisions and case monitoring across every application.",
-                    eyebrow="Supervisor console")
-    summary, workload = st.tabs(["Summary", "Workload"])
+    name = db.execute("SELECT display_name FROM users WHERE user_id = ?", (user_id,)).fetchone()
+    actions = workspace_header(
+        "sup_overview", "Supervisor console", "Overview",
+        f"Welcome back{', ' + name[0] if name else ''}. Pending decisions, delays, workload and the audit trail "
+        "across every application.",
+        chips=[("calendar_today", f"Today {data.demo_date()}"), ("visibility", "All applications")])
+    with actions:
+        st.button("Reviews", key="ov_go_reviews", type="primary", icon=":material/rule:", width="stretch",
+                  on_click=_go_page, args=("Reviews",))
+        st.button("Assign cases", key="ov_go_assign", icon=":material/person_add:", width="stretch",
+                  on_click=_go_page, args=("Assign Cases",))
+    summary, workload = _tabs(["Summary", "Workload"], "sup_overview_tab")
     with without_page_header():
         with summary:
-            sp.render_sup_overview(db, user_id)
+            _summary(db, user_id)
         with workload:
             sp.render_workload(db, user_id)
 
