@@ -9,9 +9,7 @@ import streamlit as st
 from src import dashboard_data as data
 from src.display_names import clean_rows
 from src.ui import priority_badge, show_table, status_badge
-
-NAVY = "#142B4A"
-FOREST = "#2563EB"
+from src.ui_components import banner, bar_chart, priority_colors, section_head
 
 
 def open_case(application_id: str) -> None:
@@ -277,9 +275,10 @@ def render_queue_search(db, user_id: int) -> None:
 
 
 def render_overview(db, user_id: int) -> None:
-    st.title("Overview")
-    st.caption("Live figures from the SQLite database for your assigned cases. Open means open or "
-               "awaiting verification.")
+    with banner("cw_overview", "Case worker workspace"):
+        st.title("Overview")
+        st.caption("Live figures from the SQLite database for your assigned cases. Open means open or "
+                   "awaiting verification.")
     overview = data.get_overview(db, user_id)
 
     if overview["total_applications"] == 0:
@@ -296,21 +295,20 @@ def render_overview(db, user_id: int) -> None:
     for column, (label, value) in zip(columns, cards):
         column.metric(label, f"{value:,}", border=True)
 
-    left, right = st.columns(2)
-    with left:
-        st.subheader("Applications by use case")
+    left, right = st.columns(2, gap="large")
+    with left, st.container(border=True, key="tile_cw_usecase"):
+        section_head("Applications by use case", "category")
+        bar_chart([{"Use case": e["use_case"], "Applications": e["applications"]} for e in overview["by_use_case"]],
+                  "Use case", "Applications", horizontal=True, height=200)
         show_table([
             {"Use case": e["use_case"], "Applications": e["applications"],
              "Open issues": e["open_issues"], "Resolved issues": e["resolved_issues"]}
             for e in overview["by_use_case"]
         ])
-    with right:
-        st.subheader("Open issues by priority")
-        priorities = pd.DataFrame({
-            "Priority": list(overview["by_priority"]),
-            "Open issues": list(overview["by_priority"].values()),
-        })
-        st.bar_chart(priorities, x="Priority", y="Open issues", color=FOREST, height=240)
+    with right, st.container(border=True, key="tile_cw_priority"):
+        section_head("Open issues by priority", "priority_high", "P1 is the most urgent")
+        bar_chart([{"Priority": p, "Open issues": n} for p, n in overview["by_priority"].items()],
+                  "Priority", "Open issues", height=300, color_by="Priority", colors=priority_colors())
 
     st.subheader("Open issues by type")
     show_table([

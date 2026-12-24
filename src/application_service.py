@@ -550,7 +550,9 @@ def application_overview(db: sqlite3.Connection, user_id: int) -> list[dict]:
                      "resume_step": progress["resume_step"] if progress["percent"] < 100 else 4,
                      "detail": f"Last saved {d['updated_at'][:16].replace('T', ' ')} · "
                                f"{progress['documents_uploaded']} of {progress['documents_required']} documents uploaded",
-                     "next_action": action, "blocked_documents": len(gate["blocked"])})
+                     "next_action": action, "blocked_documents": len(gate["blocked"]),
+                     "documents_uploaded": progress["documents_uploaded"],
+                     "documents_required": progress["documents_required"]})
     for a in list_my_applications(db, user_id):
         app_id, status = a["application_id"], a["application_status"]
         stage, _ = citizen_service._stage_of(db, app_id)

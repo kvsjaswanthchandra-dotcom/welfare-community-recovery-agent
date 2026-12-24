@@ -13,8 +13,8 @@ from src import citizen_documents, upload_service
 from src.case_service import InvalidInput
 from src.citizen_service import AccessDenied
 from src.ui_components import (
-    ai_not_run_panel, ai_panel, badge, empty_state, human_panel, page_header, priority_badge_html,
-    rule_panel, stat_cards,
+    ai_not_run_panel, ai_panel, badge, e, empty_state, human_panel, page_header, priority_badge_html,
+    rule_panel, section_head, stat_cards,
 )
 from src.display_names import clean
 from src.ui import show_table
@@ -94,29 +94,45 @@ def render_my_cases(db, user_id: int) -> None:
         _my_queue(db, user_id, q)
 
 
+def _case_card_html(r: dict, *, assigned: bool) -> str:
+    """One queue entry: priority, workflow stage, open issues and who it is waiting for."""
+    tone = (r.get("top_priority") or "none").lower()
+    issues = r["open_issues"]
+    chips = [priority_badge_html(r["top_priority"]) if r.get("top_priority") else badge("No open issue", "stone"),
+             badge(f"{issues} open issue{'s' if issues != 1 else ''}", "terracotta" if issues else "stone"),
+             badge(r["stage"], "info")]
+    if r.get("waiting_for_supervisor"):
+        chips.append(badge("With supervisor: " + ", ".join(r["waiting_for_supervisor"]), "ai"))
+    if not assigned and r.get("new_submission"):
+        chips.append(badge("New submission", "forest"))
+    icon = "assignment_ind" if assigned else "inbox"
+    return (f'<div class="cq"><span class="cq-ico {e(tone)}" aria-hidden="true">{icon}</span><div class="cq-body">'
+            f'<div class="cq-title">{e(r["application_id"])}<span>{e(r["scheme"])}</span></div>'
+            f'<div class="cq-chips">{" ".join(chips)}</div></div></div>')
+
+
 def _my_queue(db, user_id: int, q: dict) -> None:
-    st.subheader("Assigned to me")
+    section_head("Assigned to me", "assignment_ind", f"{len(q['mine'])} open" if q["mine"] else None)
     if not q["mine"]:
         empty_state("No application is assigned to you.", "Take one from the list below.")
     for r in q["mine"]:
-        with st.container(border=True, key=f"mine_{r['application_id']}"):
-            cols = st.columns([4, 2, 2])
-            cols[0].markdown(f"**{r['application_id']}** · {r['scheme']}  \n{r['stage']} · open issues: {r['open_issues']}"
-                             + (f" · most urgent {r['top_priority']}" if r["top_priority"] else ""))
-            cols[1].markdown(", ".join(r["waiting_for_supervisor"]) and
-                             badge("With supervisor: " + ", ".join(r["waiting_for_supervisor"]), "ai") or "")
-            if cols[2].button("Open case", key=f"open_{r['application_id']}"):
+        with st.container(border=True, key=f"casecard_mine_{r['application_id']}"):
+            info, action = st.columns([5, 1.3], vertical_alignment="center")
+            info.markdown(_case_card_html(r, assigned=True), unsafe_allow_html=True)
+            if action.button("Open case", key=f"open_{r['application_id']}", type="primary", width="stretch",
+                             icon=":material/open_in_new:"):
                 st.session_state["cw_case"] = r["application_id"]
                 st.session_state["page"] = "Case Workspace"
                 st.rerun()
-    st.subheader("Unassigned")
+    section_head("Unassigned", "inbox", f"{len(q['unassigned'])} waiting" if q["unassigned"] else None)
     if not q["unassigned"]:
         empty_state("Nothing is waiting to be taken.")
     for r in q["unassigned"][:30]:
-        with st.container(border=True, key=f"free_{r['application_id']}"):
-            cols = st.columns([4, 2, 2])
-            cols[0].markdown(f"**{r['application_id']}** · {r['scheme']}  \n{r['stage']} · open issues: {r['open_issues']}")
-            if cols[2].button("Take this case", key=f"claim_{r['application_id']}"):
+        with st.container(border=True, key=f"casecard_free_{r['application_id']}"):
+            info, action = st.columns([5, 1.3], vertical_alignment="center")
+            info.markdown(_case_card_html(r, assigned=False), unsafe_allow_html=True)
+            if action.button("Take this case", key=f"claim_{r['application_id']}", width="stretch",
+                             icon=":material/add_task:"):
                 if _guard(lambda: cases.claim(db, user_id, r["application_id"])):
                     st.session_state["cw_case"] = r["application_id"]
                     st.rerun()
