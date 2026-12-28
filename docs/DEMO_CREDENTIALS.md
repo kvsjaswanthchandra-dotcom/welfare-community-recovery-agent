@@ -1,7 +1,9 @@
 # Demo credentials (development only)
 
 Everything here is fictional. These accounts exist only for demonstrations. Change or remove them before any real use.
-Passwords are never stored in the database: only salted scrypt hashes are. The shared demo passwords below are published on purpose.
+Passwords are never stored in the database: only salted scrypt hashes are. Demo passwords are not published:
+they come from the `DEMO_CITIZEN_PASSWORD` / `DEMO_STAFF_PASSWORD` secrets if set, otherwise from a random key made
+once per installation (`data/demo/.demo_account_key`, git-ignored). See `src/demo_secrets.py`.
 
 The app has exactly **three roles**: Citizen, Case Worker, Supervisor.
 
@@ -10,11 +12,14 @@ The app has exactly **three roles**: Citizen, Case Worker, Supervisor.
 > default) no demo login is created, the Quick Access cards are hidden, and existing demo logins are refused.
 > See [SECURITY.md](SECURITY.md).
 
-| Role | Login | Password |
-|---|---|---|
-| Citizen | `9000000001` (also `9000000016`, `…031`, `…046`, `…061`) | `DemoCitizen#2026` |
-| Case Worker | `caseworker1@welfare.demo` | `DemoStaff#2026` |
-| Supervisor | `supervisor1@welfare.demo` | `DemoStaff#2026` |
+| Role | Login |
+|---|---|
+| Citizen | `9000000001` (also `9000000016`, `…031`, `…046`, `…061`) |
+| Case Worker | `caseworker1@welfare.demo` |
+| Supervisor | `supervisor1@welfare.demo` |
+
+Demo mode uses its own database (`data/demo/app.db`) and uploads folder, marks that database as a demo database, and
+refuses to add demo logins to, or open, any database that was not built in demo mode.
 
 ## Quick Access cards
 
@@ -23,9 +28,9 @@ role. **Select** fills the login box (and opens that role's sign-in page if need
 press **Sign in** yourself. The citizen page also lists the other sample citizens.
 
 - The password is **never** put into the form or sent to the browser. When you press Sign in with the chosen login
-  still in the box and the password box empty, the server looks up the published password and checks it through the
+  still in the box and the password box empty, the server looks up the demo password and checks it through the
   normal sign-in, so the role check, rate limit, lockout and audit entries all apply.
-- It is only looked up while the account is flagged as a demo account and still uses the published password.
+- It is only looked up while the account is flagged as a demo account and still uses this installation's demo password.
   If you change the login, your own typed password is used instead.
 - Typing a login and password by hand works as before.
 - Citizens can also register their own account (those are never offered as sample accounts).

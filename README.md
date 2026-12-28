@@ -72,15 +72,19 @@ missing the page says so. Names are shortened and mobile numbers are masked on s
 ## Demo accounts (development only, demo mode)
 
 The app has **three roles**: Citizen, Case Worker and Supervisor. On each sign-in page, pick an account
-under **Demo account (development only)**; the login and password are filled in, then press **Sign in**.
-Full details and rules: [docs/DEMO_CREDENTIALS.md](docs/DEMO_CREDENTIALS.md). These fictional accounts share
-published demo passwords and must be changed or removed before any real use.
+in the **Quick access** panel, press **Select** (the login is filled in, the password stays on the server), then
+press **Sign in**. Full details and rules: [docs/DEMO_CREDENTIALS.md](docs/DEMO_CREDENTIALS.md).
 
-| Role | Login | Password |
-|---|---|---|
-| Citizen | `9000000001` (also `…016`, `…031`, `…046`, `…061`) | `DemoCitizen#2026` |
-| Case Worker | `caseworker1@welfare.demo` | `DemoStaff#2026` |
-| Supervisor | `supervisor1@welfare.demo` | `DemoStaff#2026` |
+| Role | Login |
+|---|---|
+| Citizen | `9000000001` (also `…016`, `…031`, `…046`, `…061`) |
+| Case Worker | `caseworker1@welfare.demo` |
+| Supervisor | `supervisor1@welfare.demo` |
+
+Demo passwords are not published. Each installation gets its own random demo passwords (or the values of the
+`DEMO_CITIZEN_PASSWORD` / `DEMO_STAFF_PASSWORD` secrets, if set). Use **Quick Access**: the password is looked
+up on the server and checked through the normal sign-in, so nobody needs to know it.
+Demo mode keeps its own database and uploads in `data/demo/` and never opens a production database.
 
 Seeding (safe to repeat; it only adds what is missing and never deletes or duplicates data):
 

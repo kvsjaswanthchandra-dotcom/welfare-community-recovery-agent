@@ -14,8 +14,8 @@ The five demo citizens that already existed can sign in with their **mobile numb
 | CIT046 | Aaravi Mockreddy | 9000000046 |
 | CIT061 | Aaravi Fictala | 9000000061 |
 
-Password for all five: `DemoCitizen#2026` (constant `DEMO_PASSWORD` in `src/auth.py`).
-It is stored only as a salted scrypt hash and is never shown in the app. Change or remove these accounts before any real use.
+Their password is not published: it comes from `src/demo_secrets.py` (a secret or a per-installation random key)
+and is used only through Quick Access. It is stored only as a salted scrypt hash and is never shown in the app. Change or remove these accounts before any real use.
 
 Created by `python -m src.migrate --apply` and by `python -m src.seed`. Both only add missing accounts. A real registration is never overwritten.
 

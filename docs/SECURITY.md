@@ -7,7 +7,7 @@ This page describes how the app protects accounts, applications and documents, w
 
 | Setting | `WELFARE_APP_MODE` (environment variable, or `.streamlit/secrets.toml`; the environment wins) |
 |---|---|
-| `demo` | Local development and reviews. Demo logins with the published passwords are created when the database is built or seeded, the sign-in pages show the Quick Access sample-account cards (they fill the login only; the password is looked up on the server at sign-in and never sent to the browser), and the "fill with sample data" helpers are on. |
+| `demo` | Local development and reviews. Demo logins are created in a separate demo database (`data/demo/app.db`) at start-up; their passwords are not published (secrets or a per-installation random key, `src/demo_secrets.py`), the sign-in pages show the Quick Access sample-account cards (they fill the login only; the password is looked up on the server at sign-in and never sent to the browser), and the "fill with sample data" helpers are on. |
 | anything else, or missing | **Production (the default).** No demo login is created, the picker is hidden, sample helpers are off, and any login flagged `is_demo` is refused at sign-in and its existing sessions stop working. |
 
 The default is production on purpose: a server that nobody configured must never offer the published
@@ -19,8 +19,7 @@ python -m src.accounts create-staff-login --user-id 3 --login name@department.ex
 python -m src.accounts disable-demo-logins --yes              # switch off every demo login and end its sessions
 ```
 
-Staff passwords need 12+ characters with a letter and a number, and cannot be a published demo
-password. Each command backs up the database to `data/backups/` first and writes to `audit_log`.
+Staff passwords need 12+ characters with a letter and a number. Each command backs up the database to `data/backups/` first and writes to `audit_log`.
 Nothing is deleted. Citizens still register themselves.
 
 ## 2. Accounts, passwords and sessions (existing, unchanged)
