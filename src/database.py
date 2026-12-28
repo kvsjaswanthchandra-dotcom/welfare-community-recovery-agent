@@ -11,8 +11,19 @@ import os
 import sqlite3
 from pathlib import Path
 
+from src import app_mode
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-DATABASE_PATH = Path(os.environ.get("WELFARE_DB_PATH") or PROJECT_ROOT / "data" / "app.db")  # override: testing on a copy
+PRODUCTION_PATH = PROJECT_ROOT / "data" / "app.db"
+# Demo mode keeps its own database (and uploads, see upload_service) in a separate folder, so the
+# demo can never open or change the production database. WELFARE_DB_PATH overrides both (testing).
+DEMO_DIR = PROJECT_ROOT / "data" / "demo"
+DATABASE_PATH = Path(os.environ.get("WELFARE_DB_PATH")
+                     or (DEMO_DIR / "app.db" if app_mode.is_demo() else PRODUCTION_PATH))
+
+# SQLite header field (PRAGMA application_id) that marks a database built in demo mode. It is
+# not a table or column, so the schema is unchanged. Demo mode refuses any other database.
+DEMO_MARK = 0x57524431  # "WRD1"
 
 # NOT NULL means the value is required. REFERENCES makes a foreign key.
 SCHEMA = """
@@ -150,6 +161,21 @@ def connect(path: Path | str = DATABASE_PATH) -> sqlite3.Connection:
     # SQLite ignores foreign keys unless this is switched on for each connection.
     connection.execute("PRAGMA foreign_keys = ON")
     return connection
+
+
+def mark_as_demo(connection: sqlite3.Connection) -> None:
+    connection.execute(f"PRAGMA application_id = {DEMO_MARK}")
+
+
+def is_demo_database(connection: sqlite3.Connection) -> bool:
+    return connection.execute("PRAGMA application_id").fetchone()[0] == DEMO_MARK
+
+
+def has_records(connection: sqlite3.Connection) -> bool:
+    try:
+        return connection.execute("SELECT 1 FROM users LIMIT 1").fetchone() is not None
+    except sqlite3.Error:
+        return False
 
 
 def create_tables(connection: sqlite3.Connection) -> None:

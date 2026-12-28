@@ -36,6 +36,33 @@ def _fields_table(fields: dict) -> None:
         for label, value in rows) + "</dl>", unsafe_allow_html=True)
 
 
+# The citizen-facing verification status of a scan (Python outcome; a case worker decides later).
+VERIFICATION_STATUS = {"CHECKS_PASSED": ("Verified", "forest"), "ACCEPTED": ("Verified", "forest"),
+                       "BLOCKED": ("Needs attention", "terracotta"),
+                       "REPLACEMENT_REQUESTED": ("Needs attention", "terracotta"),
+                       "REJECTED": ("Needs attention", "terracotta"),
+                       "PENDING_CASE_WORKER_REVIEW": ("Unable to verify", "gold")}
+FIELD_RESULT = {"MATCH": ("Match", "forest"), "MISMATCH": ("Mismatch", "terracotta"),
+                "PARTIAL": ("Partly matches", "gold"), "UNABLE": ("Unable to verify", "stone")}
+
+
+def _field_checks(review: dict) -> None:
+    """Each compared field: what the application says, what the document says, and the result."""
+    checks = (review.get("fields") or {}).get("field_checks") or []
+    if not checks:
+        return
+    rows = []
+    for c in checks:
+        text, tone = FIELD_RESULT.get(c["result"], (c["result"], "stone"))
+        rows.append(f"<tr><td><b>{e(c['field'])}</b></td><td>{e(str(c['on_application'] or '—'))}</td>"
+                    f"<td>{e(str(c['on_document'])) if c['on_document'] else '<em>Not read</em>'}</td>"
+                    f"<td>{badge(text, tone)}</td></tr>")
+    st.markdown('<table class="field-checks" style="width:100%;border-collapse:collapse;font-size:.9rem">'
+                "<thead><tr><th align='left'>Field</th><th align='left'>In your application</th>"
+                "<th align='left'>On the document</th><th align='left'>Result</th></tr></thead><tbody>"
+                + "".join(rows) + "</tbody></table>", unsafe_allow_html=True)
+
+
 def _ai_explanation(db, review: dict) -> dict | None:
     if not review.get("check_id"):
         return None
@@ -55,6 +82,11 @@ def citizen_result_card(db, review: dict | None, problem: str | None = None) -> 
         return
     status, reasons = review["status"], review["reasons"]
     kind = f" It looks like: **{review['kind_label']}**." if review.get("kind_label") else ""
+    label, tone = VERIFICATION_STATUS.get(status, (dv.STATUS_TEXT.get(status, status), "stone"))
+    found = review.get("kind_label") or "not identified"
+    st.markdown(f"Document uploaded successfully · Document type identified: **{e(found)}** · "
+                f"Verification: {badge(label, tone)}", unsafe_allow_html=True)
+    _field_checks(review)
     if status in ("CHECKS_PASSED", "ACCEPTED"):
         title = "Checks passed" if status == "CHECKS_PASSED" else "Accepted by a case worker"
         st.success(f"**{title}.**{kind} You can continue.")

@@ -6,6 +6,7 @@ import pytest
 from streamlit.testing.v1 import AppTest
 
 from src import auth, citizen_portal, citizen_service, database, session_cookie
+from src import demo_secrets
 from src.seed import seed
 from src.validation import PROJECT_ROOT
 from tests.nav import menu_pages, open_app
@@ -86,7 +87,7 @@ def test_password_is_hashed_salted_and_never_stored_in_plaintext(db):
     assert hashes[0] != hashes[1]  # random salt: same password, different hash
     dump = " ".join(str(tuple(r)) for t in ("user_credentials", "users", "audit_log")
                     for r in db.execute(f"SELECT * FROM {t}"))
-    assert "Sunrise2026" not in dump and auth.DEMO_PASSWORD not in dump
+    assert "Sunrise2026" not in dump and demo_secrets.password("CITIZEN") not in dump
 
 
 def test_verify_password_accepts_right_and_rejects_wrong_or_garbage():
@@ -138,7 +139,7 @@ def test_successful_sign_in_resets_failed_attempts(db):
 
 def test_staff_cannot_sign_in_through_the_citizen_door(db):
     with pytest.raises(auth.AuthFailed):
-        auth.sign_in(db, "caseworker1@welfare.demo", auth.DEMO_STAFF_PASSWORD)
+        auth.sign_in(db, "caseworker1@welfare.demo", demo_secrets.password("STAFF"))
 
 
 # --- sessions -----------------------------------------------------------------------
@@ -181,7 +182,7 @@ def test_require_citizen_refuses_a_missing_or_staff_session(db):
 
 
 def test_returning_demo_citizen_gets_existing_profile_and_applications(db):
-    result = auth.sign_in(db, "9000000001", auth.DEMO_PASSWORD)
+    result = auth.sign_in(db, "9000000001", demo_secrets.password("CITIZEN"))
     assert result["user_id"] == 101
     assert citizen_service.get_profile(db, 101)["name"]
     ids = [a["application_id"] for a in citizen_service.list_applications(db, 101)]
@@ -261,7 +262,7 @@ def test_sign_up_screen_shows_errors_and_creates_nothing(seeded_file):
 def test_sign_in_screen_opens_returning_citizens_dashboard(seeded_file):
     at = start_citizen_entry(seeded_file)
     at.text_input(key="si_login").input("9000000001")
-    at.text_input(key="si_password").input(auth.DEMO_PASSWORD)
+    at.text_input(key="si_password").input(demo_secrets.password("CITIZEN"))
     press(at, "Sign in")
     assert not at.exception and not at.error
     assert at.title[0].value == "Welcome, Aaravi"  # a returning citizen lands on Home

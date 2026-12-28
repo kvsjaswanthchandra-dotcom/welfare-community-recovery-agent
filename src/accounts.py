@@ -54,8 +54,6 @@ def staff_password_problems(password: str) -> list[str]:
         problems.append(f"Staff passwords must be {MIN_STAFF_PASSWORD} to 128 characters.")
     if not (re.search(r"[A-Za-z]", password or "") and re.search(r"[0-9]", password or "")):
         problems.append("Use at least one letter and one number.")
-    if password in (auth.DEMO_PASSWORD, auth.DEMO_STAFF_PASSWORD):
-        problems.append("The published demo passwords cannot be used.")
     return problems
 
 

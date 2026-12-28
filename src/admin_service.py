@@ -10,7 +10,7 @@ import re
 import sqlite3
 from datetime import datetime
 
-from src import ai_service, auth, document_intelligence
+from src import ai_service, auth, demo_secrets, document_intelligence
 from src.case_service import InvalidInput
 from src.citizen_service import AccessDenied
 from src.schemes import SCHEMES_PATH, SchemeConfig, load_scheme_config
@@ -82,10 +82,11 @@ def create_staff(db: sqlite3.Connection, admin_id: int, name: str, login: str, r
 
 
 def create_synthetic_citizen(db: sqlite3.Connection, admin_id: int, name: str, mobile: str) -> dict:
-    """A synthetic citizen with the shared development password. The citizen completes their own profile."""
+    """A synthetic citizen with this installation's demo password (src/demo_secrets.py). The citizen completes their own profile."""
     require_admin(db, admin_id)
     try:
-        result = auth.register_citizen(db, name, mobile, auth.DEMO_PASSWORD, auth.DEMO_PASSWORD)
+        secret = demo_secrets.password("CITIZEN")
+        result = auth.register_citizen(db, name, mobile, secret, secret)
     except auth.InvalidRegistration as problem:
         raise InvalidInput(" ".join(problem.errors))
     with db:

@@ -15,7 +15,7 @@ from collections import defaultdict
 from contextlib import closing
 from pathlib import Path
 
-from src import database
+from src import app_mode, database
 from src.issue_service import CATALOG
 from src.monitor import current_stage_events
 from src.schemes import all_stage_names
@@ -50,6 +50,10 @@ def open_database() -> sqlite3.Connection:
         connection.execute("SELECT 1 FROM issues LIMIT 1")
     except sqlite3.Error as error:
         raise DatabaseUnavailable("The database could not be read.") from error  # details stay in the log
+    if app_mode.is_demo() and not database.is_demo_database(connection):
+        connection.close()  # demo mode never opens a database that was not built for the demo
+        raise DatabaseUnavailable("Demo mode only opens the separate demo database. Remove WELFARE_DB_PATH or "
+                                  "point it at a demo database, or switch demo mode off.")
     return connection
 
 

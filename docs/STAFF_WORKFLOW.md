@@ -6,8 +6,8 @@ Synthetic data only. Everything here is a prototype. A person makes every conseq
 
 Staff do not register: demo accounts are seeded (see DEMO_CREDENTIALS.md). The app has three roles: Citizen, Case Worker, Supervisor.
 Seeded development accounts (hashed, never shown in the UI): `caseworker1@welfare.demo`,
-`supervisor1@welfare.demo`, `admin1@welfare.demo`, and so on, all with the development password
-`DemoStaff#2026`. Change or switch them off for anything but a local demo.
+`supervisor1@welfare.demo`, `admin1@welfare.demo`, and so on. Their password is not published: it comes from
+`src/demo_secrets.py` and is used only through Quick Access (demo mode only).
 Sessions are server-side, role-checked on every run; a session for one role never opens another role's
 workspace; switched-off accounts stop working immediately; five wrong passwords lock the account for a while.
 Every service function checks the role in the database again, so hiding a menu item is never the only guard.

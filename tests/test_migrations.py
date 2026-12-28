@@ -14,6 +14,7 @@ def old_style_db(tmp_path, monkeypatch):
     monkeypatch.setattr(migrations, "apply_pending", lambda connection: [])
     monkeypatch.setattr(auth, "seed_demo_citizens", lambda connection: 0)
     monkeypatch.setattr(auth, "seed_demo_staff", lambda connection: 0)
+    monkeypatch.setattr(auth, "ensure_demo_accounts", lambda connection: 0)
     connection = database.connect(path)
     database.create_tables(connection)
     seed_module.seed(connection)

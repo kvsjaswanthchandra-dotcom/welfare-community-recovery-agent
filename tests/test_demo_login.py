@@ -4,6 +4,7 @@ import pytest
 from streamlit.testing.v1 import AppTest
 
 from src import app_mode, auth, demo_login, quick_access
+from src import demo_secrets
 from src import database
 from src.validation import PROJECT_ROOT
 from tests.test_staff_workflow import db  # noqa: F401  (in-memory seeded database fixture)
@@ -81,7 +82,7 @@ def test_quick_access_card_fills_the_login_only_and_never_signs_in_by_itself(see
     chosen = demo_login.demo_accounts(database.connect(seeded_file), role)[0]["login"]
     assert at.text_input(key=login_key).value == chosen
     assert at.text_input(key=password_key).value == ""                # the password stays on the server
-    assert demo_login.DEMO_PASSWORD_FOR[role] not in everything_shown(at)
+    assert demo_secrets.for_role(role) not in everything_shown(at)
     assert any("Sample account chosen" in m.value for m in at.markdown)
     next(b for b in at.button if b.label == "Sign in").click().run()  # the explicit action
     assert not at.exception and not at.error and signed_in(at)
@@ -112,7 +113,7 @@ def test_typed_credentials_still_work_on_every_sign_in_page(seeded_file):
         at = sign_in_page(role)
         login_key, password_key = FIELDS[role]
         at.text_input(key=login_key).input(login)
-        at.text_input(key=password_key).input(demo_login.DEMO_PASSWORD_FOR[role])
+        at.text_input(key=password_key).input(demo_secrets.for_role(role))
         next(b for b in at.button if b.label == "Sign in").click().run()
         assert not at.error and signed_in(at), role
 
@@ -168,7 +169,7 @@ def test_server_password_lookup_rules(db, monkeypatch):
     login = demo_login.demo_accounts(db, "CASE_WORKER")[0]["login"]
     monkeypatch.setattr(quick_access, "chosen", lambda role: login if role == "CASE_WORKER" else None)
     assert quick_access.password_for_sign_in(db, "CASE_WORKER", login, "typed") == "typed"
-    assert quick_access.password_for_sign_in(db, "CASE_WORKER", login, "") == auth.DEMO_STAFF_PASSWORD
+    assert quick_access.password_for_sign_in(db, "CASE_WORKER", login, "") == demo_secrets.password("STAFF")
     assert quick_access.password_for_sign_in(db, "CASE_WORKER", "someone@else", "") == ""
     assert quick_access.password_for_sign_in(db, "SUPERVISOR", login, "") == ""
     monkeypatch.setenv("WELFARE_APP_MODE", "production")

@@ -14,7 +14,7 @@ from collections import Counter
 from datetime import date, datetime
 from pathlib import Path
 
-from src import auth, migrations
+from src import app_mode, auth, database, migrations
 from src.database import DATABASE_PATH, connect, create_tables
 from src.generate_data import DEMO_SETTINGS_PATH, SYNTHETIC_DIR
 from src.issue_service import detect, sync_issues
@@ -39,6 +39,9 @@ def seed(connection: sqlite3.Connection) -> int:
 
     Everything is saved together: if one row fails, nothing is saved.
     """
+    auth.check_demo_database(connection)  # demo mode never seeds a production database
+    if app_mode.is_demo():
+        database.mark_as_demo(connection)  # a database built in demo mode is a demo database
     migrations.apply_pending(connection)  # additive tables only. Never changes old rows.
     data = read_dataset()
     have = {r[0] for r in connection.execute("SELECT application_id FROM applications")}
@@ -80,8 +83,7 @@ def seed(connection: sqlite3.Connection) -> int:
                     "(SELECT issue_id FROM issues WHERE application_id = ?)",
                     (worker, reviewed_at, application_id))
 
-    auth.seed_demo_citizens(connection)  # adds missing demo logins only
-    auth.seed_demo_staff(connection)
+    auth.ensure_demo_accounts(connection)  # demo mode only: adds missing demo logins
     return len(new_cases)
 
 
@@ -195,8 +197,14 @@ def main() -> None:
         path.replace(backup)
         print(f"Old database moved to {backup.name} (replacing any earlier backup)")
 
+    path.parent.mkdir(parents=True, exist_ok=True)  # data/demo/ in demo mode
     connection = connect(path)
     create_tables(connection)
+    try:
+        auth.check_demo_database(connection)
+    except auth.NotADemoDatabase as problem:
+        connection.close()
+        raise SystemExit(f"{problem} Nothing was changed.")
     has_data = connection.execute("SELECT COUNT(*) FROM applications").fetchone()[0] > 0
     if has_data and migrations.pending(connection):
         connection.close()

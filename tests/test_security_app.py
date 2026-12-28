@@ -6,6 +6,7 @@ import sqlite3
 from streamlit.testing.v1 import AppTest
 
 from src import auth, database, work_pages
+from src import demo_secrets
 from src.validation import PROJECT_ROOT
 from tests.nav import go, menu_pages, open_app
 from tests.security_helpers import audit_events, case_workers, submitted_application
@@ -41,7 +42,7 @@ def test_production_sign_in_has_no_test_accounts_or_prefilled_password(seeded_fi
         assert "python -m src.accounts" in shown(at)  # only demo logins exist in this database
         at.text_input(key=f"staff_login_{role}").input("supervisor1@welfare.demo" if role == "SUPERVISOR"
                                                        else "caseworker1@welfare.demo")
-        at.text_input(key=f"staff_password_{role}").input(auth.DEMO_STAFF_PASSWORD)
+        at.text_input(key=f"staff_password_{role}").input(demo_secrets.password("STAFF"))
         next(b for b in at.button if b.label == "Sign in").click().run()
         assert at.error[0].value == auth.GENERIC_FAILURE and not menu_pages(at)
     citizen = entry("CITIZEN")

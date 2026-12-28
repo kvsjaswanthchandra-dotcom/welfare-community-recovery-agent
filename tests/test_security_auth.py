@@ -4,11 +4,12 @@ sign out of all devices, and the staff account command."""
 import pytest
 
 from src import accounts, app_mode, auth, database, demo_documents, demo_login, rate_limit
+from src import demo_secrets
 from src.citizen_service import AccessDenied
 from src.seed import seed
 from tests.security_helpers import audit_events
 
-PW = auth.DEMO_STAFF_PASSWORD
+PW = demo_secrets.password("STAFF")
 WORKER = "caseworker1@welfare.demo"
 
 
@@ -174,7 +175,6 @@ def test_create_staff_login_validates(db):
     with pytest.raises(accounts.AccountError, match="already has a login"):
         accounts.create_staff_login(db, worker, "x@department.example", "Long-Secret-2026x")
     assert accounts.staff_password_problems("short1")
-    assert accounts.staff_password_problems(auth.DEMO_STAFF_PASSWORD)
     assert accounts.staff_password_problems("onlyletterslong")
     assert not accounts.staff_password_problems("Long-Secret-2026x")
 

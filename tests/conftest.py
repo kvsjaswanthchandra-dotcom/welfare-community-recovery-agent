@@ -1,8 +1,16 @@
 """Shared fixtures. Test files that define their own fixture of the same name keep it."""
 
+import tempfile
+from pathlib import Path
+
 import pytest
 
-from src import auth, database
+from src import auth, database, demo_secrets
+
+# The demo-account key of the whole test run lives in a temporary folder, never in data/. It is set
+# here, at import, because some test modules read a demo password when they are imported.
+_DEMO_KEY = Path(tempfile.mkdtemp(prefix="welfare-demo-key-")) / "demo_account_key"
+demo_secrets.key_path = lambda: _DEMO_KEY
 from src.seed import seed
 
 

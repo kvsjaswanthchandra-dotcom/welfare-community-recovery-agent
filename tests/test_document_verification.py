@@ -97,10 +97,12 @@ def test_missing_extent_is_reported_not_invented(db, farm):
     assert result["review"]["fields"]["land_extent_acres"] is None
 
 
-def test_unreadable_document_is_a_problem(db, farm):
+def test_unreadable_document_is_unable_to_verify_not_invalid(db, farm):
     from tests.portal_helpers import pdf_bytes
     result = upload(db, farm, "LAND_RECORD", pdf_bytes())  # blank page, no text at all
-    assert result["review"]["status"] == "BLOCKED" and "UNREADABLE" in codes(result)
+    # Not readable is not invalid: a case worker reads it, and nothing is reported as a mismatch.
+    assert result["review"]["status"] == "PENDING_CASE_WORKER_REVIEW" and "UNREADABLE" in codes(result)
+    assert {c["result"] for c in result["review"]["fields"]["field_checks"]} == {"UNABLE"}
 
 
 def test_unsupported_file_is_refused_and_not_stored(db, farm):
@@ -251,3 +253,62 @@ def test_unscanned_uploads_are_never_silently_accepted(db):
     draft = ready_farm_draft(db, citizen)  # uploaded without the scan
     app_id = apps.submit_draft(db, citizen, draft)
     assert dv.application_document_state(db, app_id)["pending"] == 3
+
+
+# --- field-by-field verification shown under each upload -------------------------------------------
+
+
+def _checks(result):
+    return {c["field"]: c for c in result["review"]["fields"]["field_checks"]}
+
+
+def _identity(name="Priya Test", dob="10/05/1990", issued="01/01/2024"):
+    lines = ["DEMO STATE IDENTITY CARD (SYNTHETIC SAMPLE)"] + ([f"Name: {name}"] if name else [])
+    lines += ([f"Date of birth: {dob}"] if dob else []) + ["Card holder address: Sample Village 1", f"Date of issue: {issued}"]
+    return samples.text_pdf(lines)
+
+
+def test_matching_identity_card_is_verified_field_by_field(db, farm):
+    result = upload(db, farm, "IDENTITY_PROOF", _identity())
+    checks = _checks(result)
+    assert result["review"]["status"] == "CHECKS_PASSED"
+    assert checks["Document type"]["result"] == "MATCH" and checks["Name"]["result"] == "MATCH"
+    assert checks["Date of birth"] == {"field": "Date of birth", "on_application": "10/05/1990",
+                                       "on_document": "10/05/1990", "result": "MATCH"}
+    assert checks["Issue date (validity)"]["result"] == "MATCH"
+
+
+def test_wrong_date_of_birth_needs_attention_with_a_clear_explanation(db, farm):
+    result = upload(db, farm, "IDENTITY_PROOF", _identity(dob="10/05/1989"))
+    assert result["review"]["status"] == "BLOCKED" and "DOB_MISMATCH" in codes(result)
+    message = next(r["message"] for r in result["review"]["reasons"] if r["code"] == "DOB_MISMATCH")
+    assert "does not match the date entered in your application" in message and "10/05/1989" in message
+    assert _checks(result)["Date of birth"]["result"] == "MISMATCH"
+    assert _checks(result)["Name"]["result"] == "MATCH"
+    assert "date_of_birth" in result["review"]["fields"]  # the citizen's profile is never changed by the scan
+
+
+def test_wrong_name_needs_attention(db, farm):
+    result = upload(db, farm, "IDENTITY_PROOF", _identity(name="Ravi Kumar"))
+    assert result["review"]["status"] == "BLOCKED" and "NAME_MISMATCH" in codes(result)
+    assert _checks(result)["Name"]["result"] == "MISMATCH"
+
+
+def test_missing_information_is_unable_to_verify_not_a_mismatch(db, farm):
+    result = upload(db, farm, "IDENTITY_PROOF", _identity(name=None, dob=None))
+    checks = _checks(result)
+    assert checks["Name"]["result"] == "UNABLE" and checks["Date of birth"]["result"] == "UNABLE"
+    assert checks["Name"]["on_document"] is None and checks["Date of birth"]["on_document"] is None  # nothing invented
+    assert result["review"]["status"] != "BLOCKED"
+
+
+def test_date_of_birth_is_not_taken_as_the_issue_date(db, farm):
+    result = upload(db, farm, "IDENTITY_PROOF", samples.text_pdf(
+        ["DEMO STATE IDENTITY CARD (SYNTHETIC SAMPLE)", "Name: Priya Test", "Date of birth: 10/05/1990"]))
+    assert result["review"]["fields"]["issue_date"] is None
+
+
+def test_replacing_a_mismatched_document_with_the_correct_one_is_verified(db, farm):
+    assert upload(db, farm, "IDENTITY_PROOF", _identity(dob="01/01/1991"))["review"]["status"] == "BLOCKED"
+    assert upload(db, farm, "IDENTITY_PROOF", _identity())["review"]["status"] == "CHECKS_PASSED"
+    assert dv.draft_gate(db, farm.citizen, farm.draft)["blocked"] == []

@@ -10,7 +10,8 @@ from tests.portal_helpers import new_citizen, ready_farm_draft
 from tests.test_staff_workflow import db, no_key  # noqa: F401  (fixtures)
 
 APP_FILE = str(PROJECT_ROOT / "app.py")
-STATUS = {"Checks passed": "CHECKS_PASSED", "Document problem": "BLOCKED", "Manual review": "PENDING_CASE_WORKER_REVIEW"}
+STATUS = {"Checks passed": "CHECKS_PASSED", "Document problem": "BLOCKED", "Manual review": "PENDING_CASE_WORKER_REVIEW",
+          "Unable to verify": "PENDING_CASE_WORKER_REVIEW"}
 
 
 def farm(db, tenure="OWNED", login="9111111111"):
