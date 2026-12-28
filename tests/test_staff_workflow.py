@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 from PIL import Image, ImageDraw, ImageFont
 
+from src import demo_secrets
 from src import (admin_service as admin, ai_service as ai, application_service as apps, auth, case_service as cases,
                  database, decision_service as dec, document_intelligence as di, staff_service as staff,
                  upload_service as up)
@@ -436,7 +437,7 @@ def test_admin_functions_refuse_other_roles_and_bad_input(db, submitted):
 def test_account_list_never_exposes_password_material(db):
     adm = db.execute("SELECT user_id FROM users WHERE role = 'DEMO_ADMIN'").fetchone()[0]
     text = json.dumps(admin.list_accounts(db, adm))
-    assert "scrypt" not in text and auth.DEMO_STAFF_PASSWORD not in text
+    assert "scrypt" not in text and demo_secrets.password("STAFF") not in text
 
 
 def test_scheme_configuration_is_shown_read_only_and_valid(db):

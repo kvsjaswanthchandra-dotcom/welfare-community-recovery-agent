@@ -80,8 +80,10 @@ def lease_agreement(lessee: str, acres: str, issued: str | None = None) -> bytes
                      "This is a fictional document for demonstration."])
 
 
-def identity_card(name: str) -> bytes:
-    return text_pdf(["DEMO STATE IDENTITY CARD (SYNTHETIC SAMPLE)", f"Name: {name}", "Date of birth: 01/01/1990",
+def identity_card(name: str, dob: str | None = None) -> bytes:
+    """dob as YYYY-MM-DD (the citizen's profile date in the correct sample)."""
+    birth = [f"Date of birth: {date.fromisoformat(dob).strftime('%d/%m/%Y')}"] if dob else []
+    return text_pdf(["DEMO STATE IDENTITY CARD (SYNTHETIC SAMPLE)", f"Name: {name}", *birth,
                      "Card holder address: Sample Village 1", f"Date of issue: {_recent(400)}"])
 
 
@@ -122,7 +124,8 @@ def _facts(db: sqlite3.Connection, user_id: int, draft_id: str, required_type: s
     tenure = (draft["form"].get("scheme") or {}).get("land_tenure", "")
     kinds = [a.kind for a in rule.accepted_documents
              if not a.allowed_when_land_tenure or tenure in a.allowed_when_land_tenure]
-    return {"name": declared.get("profile_name") or "Sample Citizen", "acres": acres, "tenure": tenure,
+    return {"name": declared.get("profile_name") or "Sample Citizen", "dob": declared.get("profile_dob"),
+            "acres": acres, "tenure": tenure,
             "kinds": kinds, "rule": rule}
 
 
@@ -148,10 +151,12 @@ def choices(db: sqlite3.Connection, user_id: int, draft_id: str, required_type: 
         out.append({"key": "land_initials", "label": "Land record with initials only in the name", "expect": "Manual review"})
     elif f["kinds"] and f["kinds"][0] in CORRECT:
         out.append({"key": "correct", "label": f"Correct {_label(f['kinds'][0]).lower()}", "expect": "Checks passed"})
+    if "IDENTITY_CARD" in f["kinds"] and f["dob"]:
+        out.append({"key": "wrong_dob", "label": "Identity card with a different date of birth", "expect": "Document problem"})
     if "holder_name" in f["rule"].check_fields:
         out.append({"key": "other_name", "label": "Same document in someone else's name", "expect": "Document problem"})
     out.append({"key": "wrong_bill", "label": "Wrong document (an electricity bill)", "expect": "Document problem"})
-    out.append({"key": "blank", "label": "Unreadable scan (blank page)", "expect": "Document problem"})
+    out.append({"key": "blank", "label": "Unreadable scan (blank page)", "expect": "Unable to verify"})
     return out
 
 
@@ -176,7 +181,13 @@ def build(db: sqlite3.Connection, user_id: int, draft_id: str, required_type: st
     if key == "land_initials":
         return "sample_land_record_initials.pdf", land_record(_initials(name), acres)
     if key == "correct":
+        if correct is identity_card:
+            return f"sample_{required_type.lower()}.pdf", identity_card(name, f["dob"])
         return f"sample_{required_type.lower()}.pdf", correct(name)
+    if key == "wrong_dob":
+        born = date.fromisoformat(f["dob"])
+        other = born.replace(year=born.year - 1) if not (born.month == 2 and born.day == 29) else born.replace(day=28, year=born.year - 1)
+        return "sample_identity_card_wrong_dob.pdf", identity_card(name, other.isoformat())
     if key == "other_name":
         other = "Ravi Kumar" if "ravi" not in name.lower() else "Meena Rao"
         if correct:

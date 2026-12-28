@@ -34,12 +34,14 @@ from PIL import Image, UnidentifiedImageError
 from pypdf import PdfReader
 from pypdf.errors import PyPdfError
 
-from src import audit, authz
+from src import app_mode, audit, authz
 from src.citizen_service import AccessDenied
 from src.schemes import load_scheme_config
 from src.validation import PROJECT_ROOT
 
-UPLOAD_ROOT = Path(os.environ.get("WELFARE_UPLOAD_DIR") or PROJECT_ROOT / "data" / "uploads")
+# Demo mode keeps its uploads apart from production ones, next to the demo database.
+UPLOAD_ROOT = Path(os.environ.get("WELFARE_UPLOAD_DIR")
+                   or (PROJECT_ROOT / "data" / "demo" / "uploads" if app_mode.is_demo() else PROJECT_ROOT / "data" / "uploads"))
 MAX_PDF_PAGES = 30
 MAX_IMAGE_PIXELS = 40_000_000
 CITIZEN_ID = re.compile(r"CIT[0-9]{3,}")

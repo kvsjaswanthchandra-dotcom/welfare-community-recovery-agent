@@ -68,7 +68,8 @@ def _declared(db, user_id: int, draft: dict, rtype: str) -> dict:
         from src import eligibility
         acres = str((eligibility.latest_check(db, user_id, draft["scheme_id"]) or {}).get("answers", {}).get("landholding_acres", ""))
     income = (draft["form"].get("common") or {}).get("annual_household_income") or ""
-    return {"profile_name": profile["full_name"], "name_on_document": doc.get("name_on_document") or "",
+    return {"profile_name": profile["full_name"], "profile_dob": profile.get("date_of_birth") or None,
+            "name_on_document": doc.get("name_on_document") or "",
             "issue_date": doc.get("issue_date") or "", "landholding_acres": acres,
             "annual_household_income": income}
 

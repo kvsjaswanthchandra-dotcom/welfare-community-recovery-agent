@@ -203,8 +203,12 @@ def extract_fields(text: str, required_type: str) -> dict:
         if "issue" in before:
             issue = d
             break
-    if issue is None and dates:
-        issue = dates[0][0]
+    if issue is None:  # otherwise the first date that is not a date of birth
+        for d, position in dates:
+            before = text[max(0, position - 30):position].lower()
+            if not any(w in before for w in ("birth", "dob", "d.o.b", "born")):
+                issue = d
+                break
     lowered = text.lower()
     hits = {t: [k for k in words if k in lowered] for t, words in TYPE_KEYWORDS.items()}
     return {"name": name, "issue_date": issue.isoformat() if issue else None,

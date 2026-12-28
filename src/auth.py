@@ -32,7 +32,7 @@ import secrets
 import sqlite3
 from datetime import datetime, timedelta
 
-from src import app_mode, audit, rate_limit
+from src import app_mode, audit, demo_secrets, rate_limit
 from src.citizen_service import AccessDenied
 from src.validation import MOBILE_PATTERN
 
@@ -41,9 +41,7 @@ MAX_FAILED, LOCK_MINUTES, SESSION_HOURS = 5, 15, 8
 EMAIL_PATTERN = re.compile(r"[a-z0-9._%+\-]+@[a-z0-9\-]+(\.[a-z0-9\-]+)+")
 NAME_PATTERN = re.compile(r"[A-Za-z][A-Za-z .'\-]{1,79}")
 
-# Development-only password for the five seeded demo citizens (documented in the README).
-# It is stored only as a hash and is never shown in the app.
-DEMO_PASSWORD = "DemoCitizen#2026"
+# Demo-account passwords are not in the code: src/demo_secrets.py supplies them (demo mode only).
 GENERIC_FAILURE = ("The sign-in details are not correct, or sign-in is paused for a few minutes after "
                    "several attempts. Please check them and try again later.")
 
@@ -324,6 +322,47 @@ def sign_out_everywhere(db: sqlite3.Connection, token: str | None) -> int:
 # --- demo accounts ------------------------------------------------------------------
 
 
+class NotADemoDatabase(Exception):
+    """Demo mode was asked to use a database that was not built in demo mode."""
+
+
+def check_demo_database(db: sqlite3.Connection) -> None:
+    """Demo mode: raise NotADemoDatabase unless the database is empty or was built in demo mode."""
+    from src import database
+    if app_mode.is_demo() and database.has_records(db) and not database.is_demo_database(db):
+        raise NotADemoDatabase("Demo mode only uses the separate demo database. This database was not "
+                               "built in demo mode, so it was not opened for the demo.")
+
+
+def ensure_demo_accounts(db: sqlite3.Connection) -> int:
+    """Demo mode only: make sure the fictional Citizen, Case Worker and Supervisor logins exist and
+    use this installation's demo passwords. Safe to repeat. Returns how many logins were added.
+
+    Refuses (NotADemoDatabase) a database that has records but was not built in demo mode, so demo
+    mode can never add known logins to a production database. Production mode: does nothing.
+    """
+    from src import database
+    if not app_mode.is_demo():
+        return 0
+    check_demo_database(db)
+    database.mark_as_demo(db)
+    added = seed_demo_citizens(db) + seed_demo_staff(db)
+    _refresh_demo_passwords(db)
+    return added
+
+
+def _refresh_demo_passwords(db: sqlite3.Connection) -> None:
+    """Demo logins whose stored hash no longer matches this installation's demo password (for example
+    after the secret was changed) get the current one. Only rows flagged is_demo are touched."""
+    rows = db.execute("SELECT c.user_id, c.password_hash, u.role FROM user_credentials c "
+                      "JOIN users u USING (user_id) WHERE c.is_demo = 1").fetchall()
+    changed = [(hash_password(demo_secrets.for_role(r["role"])), r["user_id"]) for r in rows
+               if not verify_password(demo_secrets.for_role(r["role"]), r["password_hash"])]
+    if changed:
+        with db:
+            db.executemany("UPDATE user_credentials SET password_hash = ? WHERE user_id = ? AND is_demo = 1", changed)
+
+
 def seed_demo_citizens(db: sqlite3.Connection) -> int:
     """Give each existing demo citizen a login. Safe to repeat: it only adds missing ones.
 
@@ -348,7 +387,7 @@ def seed_demo_citizens(db: sqlite3.Connection) -> int:
             db.execute(
                 "INSERT INTO user_credentials (user_id, citizen_id, login_id, login_kind, "
                 "password_hash, is_demo, created_at) VALUES (?, ?, ?, 'MOBILE', ?, 1, ?)",
-                (row["user_id"], row["applicant_id"], row["mobile"], hash_password(DEMO_PASSWORD),
+                (row["user_id"], row["applicant_id"], row["mobile"], hash_password(demo_secrets.password("CITIZEN")),
                  stamp))
             added += 1
     return added
@@ -356,7 +395,6 @@ def seed_demo_citizens(db: sqlite3.Connection) -> int:
 
 # --- demo staff accounts (development only) ------------------------------------------
 
-DEMO_STAFF_PASSWORD = "DemoStaff#2026"
 STAFF_ROLES = ("CASE_WORKER", "SUPERVISOR")  # Demo Admin is retired; existing admin rows are left untouched
 STAFF_LOGIN_PREFIX = {"CASE_WORKER": "caseworker", "SUPERVISOR": "supervisor", "DEMO_ADMIN": "admin"}
 
@@ -384,6 +422,6 @@ def seed_demo_staff(db: sqlite3.Connection) -> int:
                     continue
                 db.execute("INSERT INTO user_credentials (user_id, login_id, login_kind, password_hash, "
                            "is_demo, created_at) VALUES (?, ?, 'EMAIL', ?, 1, ?)",
-                           (user["user_id"], login, hash_password(DEMO_STAFF_PASSWORD), stamp))
+                           (user["user_id"], login, hash_password(demo_secrets.password("STAFF")), stamp))
                 added += 1
     return added

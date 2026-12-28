@@ -224,4 +224,6 @@ __marimo__/
 
 # Citizen uploads and database backups stay out of version control
 data/uploads/
+# Demo mode: the separate demo database, its uploads and the per-installation demo key
+data/demo/
 data/backups/

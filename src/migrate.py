@@ -114,16 +114,14 @@ def apply(path: Path) -> int:
     from src import auth
     connection = connect(path)
     try:
-        created = auth.seed_demo_citizens(connection)
-        staff_created = auth.seed_demo_staff(connection)
+        created = auth.ensure_demo_accounts(connection)  # demo mode only; refuses a production database
         after_seed = migrations.fingerprint(connection)
     finally:
         connection.close()
     if any(after_seed[t] != after[t] for t in after):
         print("PRESERVATION CHECK FAILED after seeding demo accounts.")
         return 2
-    print(f"Demo citizen accounts created: {created}; demo staff accounts created: {staff_created} "
-          "(original tables still identical)")
+    print(f"Demo accounts created: {created} (original tables still identical)")
     return 0
 
 

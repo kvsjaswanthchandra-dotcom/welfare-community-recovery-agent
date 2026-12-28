@@ -112,6 +112,33 @@ def extract_land_fields(text: str) -> dict:
             "land_extent_acres": extent, "all_extents_acres": sorted({a for _, a in extents})}
 
 
+_BIRTH_WORDS = ("date of birth", "birth date", "born on", "d.o.b", "dob")
+
+
+def extract_date_of_birth(text: str) -> str | None:
+    """The date printed after 'Date of birth' / 'DOB', as YYYY-MM-DD, or None. Never guessed."""
+    for found, position in di.find_dates(text or ""):
+        before = (text[max(0, position - 30):position]).lower()
+        if any(w in before for w in _BIRTH_WORDS):
+            return found.isoformat()
+    return None
+
+
+def _show_date(iso: str | None) -> str | None:
+    try:
+        return date.fromisoformat(iso).strftime("%d/%m/%Y") if iso else None
+    except ValueError:
+        return iso
+
+
+# Field results shown to the citizen under each upload. Python only.
+MATCH, MISMATCH, PARTIAL, UNABLE = "MATCH", "MISMATCH", "PARTIAL", "UNABLE"
+
+
+def _field(label: str, on_application, on_document, result: str) -> dict:
+    return {"field": label, "on_application": on_application, "on_document": on_document, "result": result}
+
+
 def classify(text: str, accepted: list[str]) -> dict:
     """Which known kind the wording points to, and whether it is one the requirement accepts."""
     lowered = text.lower()
@@ -157,17 +184,69 @@ def _reason(code: str, message: str, definite: bool) -> dict:
 
 
 def decide(*, rule, kinds_allowed: list[str], tenure: str, ocr: dict, text: str, as_of: date,
-           profile_name: str, declared_acres: float | None, issue_date: str | None) -> dict:
-    """Python's outcome for one document. Returns outcome, reasons, detected kind and fields."""
+           profile_name: str, declared_acres: float | None, issue_date: str | None,
+           profile_dob: str | None = None) -> dict:
+    """Python's outcome for one document. Returns outcome, reasons, detected kind and fields.
+    fields["field_checks"] lists each compared field (application value, document value, result)."""
+    result = _decide(rule=rule, kinds_allowed=kinds_allowed, tenure=tenure, ocr=ocr, text=text, as_of=as_of,
+                     profile_name=profile_name, declared_acres=declared_acres, issue_date=issue_date,
+                     profile_dob=profile_dob)
+    result["fields"]["field_checks"] = _field_checks(rule, result, profile_name, declared_acres, profile_dob,
+                                                     text_read=ocr["status"] == "DONE" and bool(text))
+    return result
+
+
+def _field_checks(rule, result: dict, profile_name: str, declared_acres, profile_dob, text_read: bool) -> list[dict]:
+    """One line per field, for the citizen. Unable to verify is never shown as a mismatch."""
+    f, codes = result["fields"], {r["code"] for r in result["reasons"]}
+    out = []
+    expected = ", ".join(KINDS[a.kind][0] for a in rule.accepted_documents if a.kind in KINDS) or rule.label
+    kind = result["kind"]
+    if "WRONG_DOCUMENT" in codes or "KIND_NOT_ALLOWED" in codes:
+        out.append(_field("Document type", expected, KINDS[kind][0] if kind in KINDS else "Not recognised", MISMATCH))
+    else:
+        out.append(_field("Document type", expected, KINDS[kind][0] if kind in KINDS else None, MATCH if kind else UNABLE))
+    if "holder_name" in rule.check_fields:
+        holder = f.get("holder_name")
+        verdict = UNABLE if not holder else name_match(holder, profile_name)
+        out.append(_field("Name", profile_name, holder, verdict))
+    if f.get("date_of_birth") or (kind == "IDENTITY_CARD"):
+        dob = f.get("date_of_birth")
+        verdict = UNABLE if not (dob and profile_dob) else (MATCH if dob == profile_dob else MISMATCH)
+        out.append(_field("Date of birth", _show_date(profile_dob), _show_date(dob), verdict))
+    if "land_extent" in rule.check_fields:
+        extent = f.get("land_extent_acres")
+        if extent is None or declared_acres is None:
+            verdict = UNABLE
+        else:
+            verdict = MISMATCH if abs(extent - declared_acres) > ACRE_TOLERANCE else MATCH
+        out.append(_field("Land extent (acres)", f"{declared_acres:g}" if declared_acres is not None else None,
+                          f"{extent:g}" if extent is not None else None, verdict))
+    if rule.valid_for_days is not None:
+        issued = f.get("issue_date")
+        verdict = UNABLE if not issued else (MISMATCH if codes & {"DOCUMENT_TOO_OLD", "DATE_IN_FUTURE"} else MATCH)
+        out.append(_field("Issue date (validity)", f"within the last {rule.valid_for_days} days",
+                          _show_date(issued), verdict))
+    if not text_read:  # nothing could be read: every field is unable to verify, never a mismatch
+        for item in out:
+            item["result"], item["on_document"] = UNABLE, None
+    return out
+
+
+def _decide(*, rule, kinds_allowed: list[str], tenure: str, ocr: dict, text: str, as_of: date,
+            profile_name: str, declared_acres: float | None, issue_date: str | None, profile_dob: str | None) -> dict:
     reasons: list[dict] = []
     fields = extract_land_fields(text) if text else {"holder_name": None, "lessor_name": None, "survey_number": None,
                                                      "land_extent_acres": None, "all_extents_acres": []}
     fields["issue_date"] = issue_date
+    fields["date_of_birth"] = extract_date_of_birth(text) if text else None
     configured = [a.kind for a in rule.accepted_documents]
     if ocr["status"] == "NO_TEXT":
-        reasons.append(_reason("UNREADABLE", "No text could be read from this file. Please upload a clearer scan, "
-                                             "a better-lit photo, or the original PDF.", True))
-        return {"outcome": PROBLEM, "reasons": reasons, "kind": None, "fields": fields}
+        # Not readable is not the same as invalid: a person reads it instead (the citizen may also replace it).
+        reasons.append(_reason("UNREADABLE", "No text could be read from this file, so it could not be checked "
+                                             "automatically. A case worker will read it. You can also upload a "
+                                             "clearer scan, a better-lit photo, or the original PDF.", False))
+        return {"outcome": REVIEW, "reasons": reasons, "kind": None, "fields": fields}
     if ocr["status"] in ("UNAVAILABLE", "FAILED"):
         reasons.append(_reason("SCAN_NOT_POSSIBLE", "The automatic reader could not process this file, so a case "
                                                     "worker will read it.", False))
@@ -228,6 +307,13 @@ def decide(*, rule, kinds_allowed: list[str], tenure: str, ocr: dict, text: str,
         elif abs(extent - declared_acres) > ACRE_TOLERANCE:
             reasons.append(_reason("ACREAGE_MISMATCH", f"The document shows {extent:g} acres, but your application "
                                    f"says {declared_acres:g} acres.", not low_confidence))
+
+    # 3b. Date of birth, when the document prints one and the profile has one
+    if fields["date_of_birth"] and profile_dob and fields["date_of_birth"] != profile_dob:
+        reasons.append(_reason("DOB_MISMATCH", "The date of birth on the uploaded document "
+                               f"({_show_date(fields['date_of_birth'])}) does not match the date entered in your "
+                               f"application ({_show_date(profile_dob)}). Please check the information and upload "
+                               "the correct document.", not low_confidence))
 
     # 4. Date
     if rule.valid_for_days is not None:
@@ -316,7 +402,8 @@ def scan(db: sqlite3.Connection, user_id: int, file_id: int, use_ai: bool = True
         decision = decide(rule=rule, kinds_allowed=allowed_kinds(rule, tenure), tenure=tenure, ocr=ocr, text=ocr["text"],
                           as_of=date.fromisoformat(demo_date()),
                           profile_name=cd._declared(db, user_id, draft, rtype)["profile_name"],
-                          declared_acres=_declared_acres(db, user_id, draft), issue_date=basic.get("issue_date"))
+                          declared_acres=_declared_acres(db, user_id, draft), issue_date=basic.get("issue_date"),
+                          profile_dob=cd._declared(db, user_id, draft, rtype).get("profile_dob"))
         ai_status = "NOT_RUN"
         if use_ai and ocr["status"] == "DONE":
             ai, ai_status, ai_call_id = _ai_review(db, user_id, scheme, rule, rtype, draft, decision, ocr, data,

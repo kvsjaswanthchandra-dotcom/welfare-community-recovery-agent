@@ -10,15 +10,22 @@ with a published password is created; staff logins are then made with `python -m
 """
 
 import os
+import sqlite3
 from pathlib import Path
 
 from src import database
 
 
 def ensure_database() -> bool:
-    """Create the demo database when it is missing. Returns True if it was created now."""
+    """Create the database when it is missing. Returns True if it was created now.
+
+    Demo mode (src/app_mode.py) also makes sure the fictional demo logins exist on every start, so
+    switching an already running server to demo mode gives evaluators working Quick Access
+    accounts. Demo mode uses its own database file and never adds logins to a production database.
+    """
     path = Path(database.DATABASE_PATH)
     if path.exists():
+        _ensure_demo_accounts(path)
         return False
     from src.seed import seed  # imported here: only needed on a brand-new server
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -34,3 +41,17 @@ def ensure_database() -> bool:
         return False
     os.replace(building, path)
     return True
+
+
+def _ensure_demo_accounts(path: Path) -> None:
+    from src import app_mode, auth
+    if not app_mode.is_demo():
+        return
+    connection = database.connect(path)
+    try:
+        database.create_tables(connection)
+        auth.ensure_demo_accounts(connection)
+    except (auth.NotADemoDatabase, sqlite3.DatabaseError):
+        pass  # the page explains it (dashboard_data.open_database refuses this database)
+    finally:
+        connection.close()

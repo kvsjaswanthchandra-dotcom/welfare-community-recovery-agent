@@ -4,12 +4,13 @@ import pytest
 from streamlit.testing.v1 import AppTest
 
 from src import auth, database
+from src import demo_secrets
 from src.seed import seed
 from src.validation import PROJECT_ROOT
 from tests.nav import menu_pages, open_app
 
 APP_FILE = str(PROJECT_ROOT / "app.py")
-PW = auth.DEMO_STAFF_PASSWORD
+PW = demo_secrets.password("STAFF")
 
 
 @pytest.fixture

@@ -29,7 +29,7 @@ def electricity_bill(name="Priya Test") -> bytes:
 
 
 def identity_card(name="Priya Test") -> bytes:
-    return text_pdf(["DEMO STATE IDENTITY CARD (SYNTHETIC SAMPLE)", f"Name: {name}", "Date of birth: 01/01/1990",
+    return text_pdf(["DEMO STATE IDENTITY CARD (SYNTHETIC SAMPLE)", f"Name: {name}", "Date of birth: 10/05/1990",
                      "Card holder address: Sample Village 1", "Date of issue: 01/01/2024"])
 
 
